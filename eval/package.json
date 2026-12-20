@@ -1,0 +1,16 @@
+{
+  "name": "asked-and-answered-eval",
+  "private": true,
+  "type": "module",
+  "description": "Offline evaluation of the shipped expert-finding ranker on public Apache Jira history.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "fetch": "node fetch.ts",
+    "eval": "node run.ts",
+    "render": "node render.ts",
+    "all": "node fetch.ts && node run.ts && node render.ts",
+    "typecheck": "node ../app/node_modules/typescript/bin/tsc -p ."
+  }
+}

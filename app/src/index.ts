@@ -80,7 +80,10 @@ export async function a2aBridge(req: WebTriggerRequest, ctx?: FnContext): Promis
   if ((input.op === "get" || input.op === "cancel") && input.taskId) {
     let question = await getQuestionByTask(input.taskId);
     if (!question) return reply(404, { error: { code: "TASK_NOT_FOUND", message: "unknown task" } });
-    if (input.op === "cancel" && question.status === "searching") {
+    if (input.op === "cancel" && question.status !== "searching") {
+      return reply(409, { error: { code: "TASK_NOT_CANCELABLE", message: "task already finished" } });
+    }
+    if (input.op === "cancel") {
       await run("UPDATE questions SET status = 'cancelled', progress = 'Cancelled.', version = version + 1, updated_at = ? WHERE id = ?", Date.now(), question.id);
       question = (await getQuestion(question.id))!;
     }

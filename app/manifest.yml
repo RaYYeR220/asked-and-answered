@@ -271,7 +271,6 @@ remotes:
     baseUrl: ${RELAY_BASE_URL}
     operations:
       - compute
-      - storage
 
 resources:
   - key: panel-ui

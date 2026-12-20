@@ -64,10 +64,21 @@ code `TASK_NOT_FOUND` for an unknown task.
 
 ## Relay behaviour per JSON-RPC method
 
-| Method | Relay does |
-|---|---|
-| `SendMessage` | `op=send`, returns `{ task }` as the JSON-RPC result. |
-| `SendStreamingMessage` | `op=send`, emits the Task as the first SSE event, then polls `op=get` every ~1.5 s and emits a `statusUpdate` event (and `artifactUpdate` for new artifacts) each time `version` changes; closes after a terminal state or ~4.5 min (Jira then falls back to `GetTask`). |
-| `GetTask` | `op=get`, returns `{ task }`. |
-| `CancelTask` | `op=cancel`, returns `{ task }`. |
-| anything else | JSON-RPC error `-32601`. |
+| Method | Relay does | JSON-RPC result |
+|---|---|---|
+| `SendMessage` | `op=send` | `{ "task": Task }` |
+| `SendStreamingMessage` | `op=send`, then `op=get` every ~1.5 s | SSE: `{task}` first, then `{artifactUpdate}` (before the status of the same poll) and `{statusUpdate}` whenever state, message or artifacts change; closes on a terminal or input-required state, or after ~270 s (Jira then resumes with `GetTask`/`SubscribeToTask`) |
+| `GetTask` | `op=get` | bare `Task` |
+| `CancelTask` | `op=cancel` | bare `Task` |
+| `SubscribeToTask` | `op=get`, then polling as above | SSE from the current task; `-32004` if it already ended |
+| anything else | — | `-32601` |
+
+Web-trigger errors map to A2A errors: `TASK_NOT_FOUND`/404 → `-32001`, `TASK_NOT_CANCELABLE`/409 → `-32002`,
+`UNSUPPORTED_OPERATION` → `-32004`, `INVALID_PARAMS`/400/422 → `-32602`, anything else → `-32603` (no upstream detail).
+
+## Notes for the Forge side
+
+- The HMAC key is the secret string's UTF-8 bytes. The web trigger verifies the raw body before parsing it.
+- A bad signature is answered with HTTP 401; the relay then re-reads the KVS key once, so rotating the secret needs no relay change.
+- The relay does not forward the user token. The app enforces the invoking user's permissions itself, from `userAccountId` in the
+  message's data part, with app-side permission checks (Jira bulk permission check, Confluence content permission check).

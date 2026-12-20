@@ -1,0 +1,24 @@
+{
+  "name": "asked-and-answered-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Stateless A2A relay between Jira's remote-agent connector and the Asked & Answered Forge app.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "test": "node --test --test-reporter=spec \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test",
+    "sign": "node scripts/sign.ts"
+  },
+  "dependencies": {
+    "jose": "^6.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "typescript": "^5.9.3"
+  }
+}

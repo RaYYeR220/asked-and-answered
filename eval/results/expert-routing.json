@@ -1,0 +1,2527 @@
+{
+  "title": "Asked & Answered — expert-routing offline evaluation",
+  "generatedAt": "2026-12-20T11:14:15.399Z",
+  "runtimeSeconds": 42,
+  "runtime": {
+    "node": "v24.13.0",
+    "platform": "win32"
+  },
+  "code": {
+    "head": "4c79c85e1aaee71f1ee3607aeef4f6a7125359e1",
+    "lastCommitTouchingCore": "4c79c85e1aaee71f1ee3607aeef4f6a7125359e1",
+    "coreTree": "09d7e4de3013b2c9338bce01a390986249c7c35f",
+    "coreUncommittedChanges": false,
+    "coreFiles": [
+      {
+        "path": "app/src/core/expertise.ts",
+        "gitBlob": "4fc2959809cd04a7aad88cca7927adbeb314d9c4",
+        "sha256": "a82d31b14b6563fed49679daf7c692d24a1e778190719cdd4fc5a9c592b1d868"
+      },
+      {
+        "path": "app/src/core/text.ts",
+        "gitBlob": "882ecc60115dc592c16d081f3d6260fe051ca3df",
+        "sha256": "f7bedd50085f6aa2c59b82ec8b6bd7e8ae91277dded5f274b3636a2bc4228077"
+      }
+    ]
+  },
+  "data": {
+    "source": "https://issues.apache.org/jira (public, anonymous REST API v2)",
+    "note": "Person identifiers are used only in memory; this file and the CSV contain aggregates and public issue keys only.",
+    "projects": {
+      "KAFKA": {
+        "fetchedAt": "2026-12-20T10:55:17.145Z",
+        "issuesFetched": 5993,
+        "issuesInHistoryAndTestRange": 5988,
+        "componentsWithLead": 14,
+        "distinctComponentLeads": 7,
+        "projectLeadKnown": true,
+        "botAccountsDropped": 1
+      },
+      "FLINK": {
+        "fetchedAt": "2026-12-20T10:56:56.422Z",
+        "issuesFetched": 10903,
+        "issuesInHistoryAndTestRange": 10885,
+        "componentsWithLead": 0,
+        "distinctComponentLeads": 0,
+        "projectLeadKnown": true,
+        "botAccountsDropped": 1
+      },
+      "IMPALA": {
+        "fetchedAt": "2026-12-20T10:54:07.796Z",
+        "issuesFetched": 3257,
+        "issuesInHistoryAndTestRange": 3251,
+        "componentsWithLead": 3,
+        "distinctComponentLeads": 3,
+        "projectLeadKnown": true,
+        "botAccountsDropped": 1
+      }
+    }
+  },
+  "setup": {
+    "projects": [
+      "KAFKA",
+      "FLINK",
+      "IMPALA"
+    ],
+    "historyStart": "2022-06-01T00:00:00.000Z",
+    "split": "2025-06-01T00:00:00.000Z",
+    "testEnd": "2025-12-01T00:00:00.000Z",
+    "devStart": "2024-12-01T00:00:00.000Z",
+    "question": "Issues created in [split, testEnd) with resolution in {Fixed, Done} and a non-empty assignee.",
+    "oracle": "The question issue's final assignee.",
+    "asker": "The question issue's reporter.",
+    "queryText": "summary + first 500 characters of description, both as originally filed (edits undone via changelog)",
+    "index": "Bm25Index from app/src/core/text.ts over summary + description (as filed) of every issue created in [historyStart, question time); built incrementally in time order.",
+    "topK": 30,
+    "retrieval": "The product retrieves candidates with Jira JQL text search (6 keywords OR'd, ORDER BY updated DESC, 40 results) and then re-scores them with BM25. Offline, the top 30 issues by BM25 over the whole visible history stand in for that search (Jira's search index cannot be replayed as of a past date).",
+    "evidence": "Built like app/src/lib/pipeline.ts buildEvidence(): each retrieved issue becomes Evidence{kind:'work-item', source:'jira', relevance: BM25 over the retrieved pool (summary twice + description) for the question text, updatedAt: last update before the question}; touches replayed as of question time: current assignee as resolver if resolved (at = resolution time) else assignee (at = last update); reporter (at = created); one commenter touch per comment before the question. Bot/CI accounts are dropped (the product drops app accounts).",
+    "inactive": "People with no activity (reported, was assigned, resolved, commented) in the 180 days before the question.",
+    "maxQuestionsPerProject": 1000,
+    "seed": 20251201,
+    "bootstrap": {
+      "resamples": 1000,
+      "stratifiedBy": "project",
+      "paired": true,
+      "interval": "percentile 95%"
+    }
+  },
+  "methods": [
+    {
+      "id": "ours",
+      "group": "ours",
+      "label": "OURS",
+      "description": "rankExperts() with shipped defaults on evidence built like app/src/lib/pipeline.ts buildEvidence() (Jira path): current assignee as resolver (if resolved) or assignee, at = resolution date or last update; reporter at created; one commenter touch per comment; relevance = BM25 re-scored over the retrieved pool with the summary counted twice. Asker excluded; people with no activity in the 180 days before the question passed as inactive."
+    },
+    {
+      "id": "jiraDefault",
+      "group": "baseline",
+      "label": "A · Jira default assignee",
+      "description": "Lead of the issue's first component that has a lead, else the project lead (what Jira's default assignee does). One guess. Generous: uses the issue's final components and today's leads; when the asker is excluded and is that lead, falls through to the next lead."
+    },
+    {
+      "id": "mostActive",
+      "group": "baseline",
+      "label": "B · Most active resolver",
+      "description": "People ranked by how many issues they had resolved (as assignee) in the history window before the question; asker excluded."
+    },
+    {
+      "id": "similarIssues",
+      "group": "baseline",
+      "label": "C · Similar issues' assignees",
+      "description": "Walk the same top-30 BM25 hits in order and take each hit's assignee as of the question time; dedupe; asker excluded."
+    },
+    {
+      "id": "ours_noInactive",
+      "group": "ablation",
+      "label": "OURS without inactive filter",
+      "description": "OURS, no `inactive` option."
+    },
+    {
+      "id": "ours_noRecency",
+      "group": "ablation",
+      "label": "OURS without recency decay",
+      "description": "OURS with halfLifeDays = 1e9 (age no longer matters)."
+    },
+    {
+      "id": "ours_assigneeOnly",
+      "group": "ablation",
+      "label": "OURS, assignee/resolver touches only",
+      "description": "OURS with commenter and reporter touches removed from the evidence."
+    },
+    {
+      "id": "ours_perPersonComments",
+      "group": "ablation",
+      "label": "OURS, one commenter touch per person",
+      "description": "Adapter variant: one commenter touch per person per item (their latest comment) instead of one per comment."
+    },
+    {
+      "id": "ours_globalRelevance",
+      "group": "ablation",
+      "label": "OURS, retrieval-index relevance",
+      "description": "Adapter variant: relevance = the BM25 score from the full-history index (summary once) instead of the pool re-score."
+    }
+  ],
+  "leakageChecks": {
+    "hitsNotBefore": 0,
+    "touchesNotBefore": 0,
+    "description": "Counts of BM25 hits created at/after the question and of evidence touches timestamped at/after it. Must be 0; the run aborts otherwise.",
+    "naiveFinalStateDemo": {
+      "description": "Same questions and hits, but each hit's FINAL assignee/resolution/comments are used instead of the as-of replay (i.e. future information leaks in). Shows how much a naive offline evaluation would overstate OURS.",
+      "slice": "primary",
+      "hit1": 0.16292134831460675,
+      "hit3": 0.27247191011235955,
+      "mrr10": 0.2297017121455324,
+      "oracleInEvidence": 0.5056179775280899
+    }
+  },
+  "results": {
+    "primary": {
+      "description": "Test window, assignee ≠ reporter, asker excluded from every method. The headline.",
+      "perProject": {
+        "KAFKA": {
+          "ours": {
+            "n": 164,
+            "hit1": 0.06707317073170732,
+            "hit3": 0.1524390243902439,
+            "mrr10": 0.12424506387921022,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 164,
+            "hit1": 0,
+            "hit3": 0,
+            "mrr10": 0,
+            "coverage": 0.975609756097561
+          },
+          "mostActive": {
+            "n": 164,
+            "hit1": 0.036585365853658534,
+            "hit3": 0.054878048780487805,
+            "mrr10": 0.056104819976771185,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 164,
+            "hit1": 0.06097560975609756,
+            "hit3": 0.12195121951219512,
+            "mrr10": 0.10459494773519161,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 164,
+            "hit1": 0.06707317073170732,
+            "hit3": 0.13414634146341464,
+            "mrr10": 0.11907665505226481,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 164,
+            "hit1": 0.04878048780487805,
+            "hit3": 0.12804878048780488,
+            "mrr10": 0.10105497483546262,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 164,
+            "hit1": 0.08536585365853659,
+            "hit3": 0.15853658536585366,
+            "mrr10": 0.13221302748741773,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 164,
+            "hit1": 0.06707317073170732,
+            "hit3": 0.1524390243902439,
+            "mrr10": 0.12424506387921022,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 164,
+            "hit1": 0.06097560975609756,
+            "hit3": 0.16463414634146342,
+            "mrr10": 0.12689217963608204,
+            "coverage": 1
+          }
+        },
+        "FLINK": {
+          "ours": {
+            "n": 132,
+            "hit1": 0.10606060606060606,
+            "hit3": 0.1590909090909091,
+            "mrr10": 0.14720117845117844,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 132,
+            "hit1": 0,
+            "hit3": 0,
+            "mrr10": 0,
+            "coverage": 1
+          },
+          "mostActive": {
+            "n": 132,
+            "hit1": 0,
+            "hit3": 0.030303030303030304,
+            "mrr10": 0.02779882154882155,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 132,
+            "hit1": 0.08333333333333333,
+            "hit3": 0.11363636363636363,
+            "mrr10": 0.11053992303992305,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 132,
+            "hit1": 0.11363636363636363,
+            "hit3": 0.1590909090909091,
+            "mrr10": 0.14989478114478114,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 132,
+            "hit1": 0.09090909090909091,
+            "hit3": 0.12121212121212122,
+            "mrr10": 0.12303090428090424,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 132,
+            "hit1": 0.11363636363636363,
+            "hit3": 0.13636363636363635,
+            "mrr10": 0.13574134199134197,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 132,
+            "hit1": 0.10606060606060606,
+            "hit3": 0.1590909090909091,
+            "mrr10": 0.14720117845117844,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 132,
+            "hit1": 0.06818181818181818,
+            "hit3": 0.1590909090909091,
+            "mrr10": 0.12943722943722943,
+            "coverage": 1
+          }
+        },
+        "IMPALA": {
+          "ours": {
+            "n": 60,
+            "hit1": 0.31666666666666665,
+            "hit3": 0.6166666666666667,
+            "mrr10": 0.4738624338624338,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 60,
+            "hit1": 0,
+            "hit3": 0,
+            "mrr10": 0,
+            "coverage": 1
+          },
+          "mostActive": {
+            "n": 60,
+            "hit1": 0.21666666666666667,
+            "hit3": 0.4,
+            "mrr10": 0.3397619047619047,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 60,
+            "hit1": 0.2,
+            "hit3": 0.4166666666666667,
+            "mrr10": 0.3543981481481481,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 60,
+            "hit1": 0.31666666666666665,
+            "hit3": 0.6,
+            "mrr10": 0.470436507936508,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 60,
+            "hit1": 0.31666666666666665,
+            "hit3": 0.5166666666666667,
+            "mrr10": 0.46101851851851844,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 60,
+            "hit1": 0.38333333333333336,
+            "hit3": 0.6333333333333333,
+            "mrr10": 0.5143055555555557,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 60,
+            "hit1": 0.31666666666666665,
+            "hit3": 0.6166666666666667,
+            "mrr10": 0.4738624338624338,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 60,
+            "hit1": 0.31666666666666665,
+            "hit3": 0.6,
+            "mrr10": 0.46949074074074065,
+            "coverage": 1
+          }
+        }
+      },
+      "pooled": {
+        "ours": {
+          "n": 356,
+          "hit1": 0.12359550561797752,
+          "hit3": 0.23314606741573032,
+          "mrr10": 0.19168115748171935,
+          "coverage": 1
+        },
+        "jiraDefault": {
+          "n": 356,
+          "hit1": 0,
+          "hit3": 0,
+          "mrr10": 0,
+          "coverage": 0.9887640449438202
+        },
+        "mostActive": {
+          "n": 356,
+          "hit1": 0.05337078651685393,
+          "hit3": 0.10393258426966293,
+          "mrr10": 0.09341671125378989,
+          "coverage": 1
+        },
+        "similarIssues": {
+          "n": 356,
+          "hit1": 0.09269662921348315,
+          "hit3": 0.16853932584269662,
+          "mrr10": 0.1489009274121634,
+          "coverage": 1
+        },
+        "ours_noInactive": {
+          "n": 356,
+          "hit1": 0.12640449438202248,
+          "hit3": 0.22191011235955055,
+          "mrr10": 0.18972155341537364,
+          "coverage": 1
+        },
+        "ours_noRecency": {
+          "n": 356,
+          "hit1": 0.10955056179775281,
+          "hit3": 0.19101123595505617,
+          "mrr10": 0.1698713661494561,
+          "coverage": 1
+        },
+        "ours_assigneeOnly": {
+          "n": 356,
+          "hit1": 0.14606741573033707,
+          "hit3": 0.2303370786516854,
+          "mrr10": 0.19791889602282856,
+          "coverage": 1
+        },
+        "ours_perPersonComments": {
+          "n": 356,
+          "hit1": 0.12359550561797752,
+          "hit3": 0.23314606741573032,
+          "mrr10": 0.19168115748171935,
+          "coverage": 1
+        },
+        "ours_globalRelevance": {
+          "n": 356,
+          "hit1": 0.10674157303370786,
+          "hit3": 0.23595505617977527,
+          "mrr10": 0.18557718031032638,
+          "coverage": 1
+        }
+      },
+      "sanity": {
+        "perProject": {
+          "KAFKA": {
+            "n": 164,
+            "selfAssigned": 0,
+            "oracleInEvidence": 0.3719512195121951,
+            "oracleSeenBefore": 0.8719512195121951,
+            "oracleActive180d": 0.8353658536585366,
+            "meanHits": 30,
+            "meanEvidenceTouches": 116.1280487804878
+          },
+          "FLINK": {
+            "n": 132,
+            "selfAssigned": 0,
+            "oracleInEvidence": 0.36363636363636365,
+            "oracleSeenBefore": 0.7727272727272727,
+            "oracleActive180d": 0.7272727272727273,
+            "meanHits": 30,
+            "meanEvidenceTouches": 129.04545454545453
+          },
+          "IMPALA": {
+            "n": 60,
+            "selfAssigned": 0,
+            "oracleInEvidence": 0.8,
+            "oracleSeenBefore": 0.9666666666666667,
+            "oracleActive180d": 0.95,
+            "meanHits": 30,
+            "meanEvidenceTouches": 90.6
+          }
+        },
+        "pooled": {
+          "n": 356,
+          "selfAssigned": 0,
+          "oracleInEvidence": 0.4410112359550562,
+          "oracleSeenBefore": 0.851123595505618,
+          "oracleActive180d": 0.8146067415730337,
+          "meanHits": 30,
+          "meanEvidenceTouches": 116.61516853932584
+        }
+      }
+    },
+    "all": {
+      "description": "Test window, every Fixed/Done issue, asker NOT excluded (plain assignee prediction; most Apache issues are filed and fixed by the same person).",
+      "perProject": {
+        "KAFKA": {
+          "ours": {
+            "n": 364,
+            "hit1": 0.21153846153846154,
+            "hit3": 0.32967032967032966,
+            "mrr10": 0.288204256061399,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 364,
+            "hit1": 0.008241758241758242,
+            "hit3": 0.008241758241758242,
+            "mrr10": 0.008241758241758242,
+            "coverage": 1
+          },
+          "mostActive": {
+            "n": 364,
+            "hit1": 0.016483516483516484,
+            "hit3": 0.027472527472527472,
+            "mrr10": 0.04623669980812835,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 364,
+            "hit1": 0.17307692307692307,
+            "hit3": 0.30494505494505497,
+            "mrr10": 0.24854897087039948,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 364,
+            "hit1": 0.21153846153846154,
+            "hit3": 0.32142857142857145,
+            "mrr10": 0.284397348683063,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 364,
+            "hit1": 0.1813186813186813,
+            "hit3": 0.29120879120879123,
+            "mrr10": 0.25889259549973836,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 364,
+            "hit1": 0.22802197802197802,
+            "hit3": 0.3241758241758242,
+            "mrr10": 0.29339242107099256,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 364,
+            "hit1": 0.21153846153846154,
+            "hit3": 0.32967032967032966,
+            "mrr10": 0.288204256061399,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 364,
+            "hit1": 0.1978021978021978,
+            "hit3": 0.3241758241758242,
+            "mrr10": 0.2803026338740624,
+            "coverage": 1
+          }
+        },
+        "FLINK": {
+          "ours": {
+            "n": 479,
+            "hit1": 0.2651356993736952,
+            "hit3": 0.38204592901878914,
+            "mrr10": 0.3394166086754815,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 479,
+            "hit1": 0,
+            "hit3": 0,
+            "mrr10": 0,
+            "coverage": 1
+          },
+          "mostActive": {
+            "n": 479,
+            "hit1": 0,
+            "hit3": 0.1022964509394572,
+            "mrr10": 0.0595279517513338,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 479,
+            "hit1": 0.17954070981210857,
+            "hit3": 0.2630480167014614,
+            "mrr10": 0.2391274811942871,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 479,
+            "hit1": 0.2609603340292276,
+            "hit3": 0.37995824634655534,
+            "mrr10": 0.3336589124167414,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 479,
+            "hit1": 0.21920668058455114,
+            "hit3": 0.32150313152400833,
+            "mrr10": 0.28946383006925813,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 479,
+            "hit1": 0.24425887265135698,
+            "hit3": 0.3298538622129436,
+            "mrr10": 0.30025681810650495,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 479,
+            "hit1": 0.2651356993736952,
+            "hit3": 0.38204592901878914,
+            "mrr10": 0.3394166086754815,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 479,
+            "hit1": 0.21711899791231734,
+            "hit3": 0.37160751565762007,
+            "mrr10": 0.30775673526195446,
+            "coverage": 1
+          }
+        },
+        "IMPALA": {
+          "ours": {
+            "n": 227,
+            "hit1": 0.42731277533039647,
+            "hit3": 0.6475770925110133,
+            "mrr10": 0.5694619257394586,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 227,
+            "hit1": 0,
+            "hit3": 0,
+            "mrr10": 0,
+            "coverage": 1
+          },
+          "mostActive": {
+            "n": 227,
+            "hit1": 0.13215859030837004,
+            "hit3": 0.31718061674008813,
+            "mrr10": 0.27656457590378336,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 227,
+            "hit1": 0.31718061674008813,
+            "hit3": 0.5462555066079295,
+            "mrr10": 0.46327005104538155,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 227,
+            "hit1": 0.42731277533039647,
+            "hit3": 0.6475770925110133,
+            "mrr10": 0.5675844346549191,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 227,
+            "hit1": 0.4052863436123348,
+            "hit3": 0.6299559471365639,
+            "mrr10": 0.551996363890637,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 227,
+            "hit1": 0.44052863436123346,
+            "hit3": 0.6563876651982379,
+            "mrr10": 0.572697713446612,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 227,
+            "hit1": 0.42731277533039647,
+            "hit3": 0.6475770925110133,
+            "mrr10": 0.5694619257394586,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 227,
+            "hit1": 0.40969162995594716,
+            "hit3": 0.6431718061674009,
+            "mrr10": 0.5562233410251031,
+            "coverage": 1
+          }
+        }
+      },
+      "pooled": {
+        "ours": {
+          "n": 1070,
+          "hit1": 0.28130841121495326,
+          "hit3": 0.4205607476635514,
+          "mrr10": 0.37079884290164644,
+          "coverage": 1
+        },
+        "jiraDefault": {
+          "n": 1070,
+          "hit1": 0.002803738317757009,
+          "hit3": 0.002803738317757009,
+          "mrr10": 0.002803738317757009,
+          "coverage": 1
+        },
+        "mostActive": {
+          "n": 1070,
+          "hit1": 0.03364485981308411,
+          "hit3": 0.12242990654205607,
+          "mrr10": 0.10105066013944504,
+          "coverage": 1
+        },
+        "similarIssues": {
+          "n": 1070,
+          "hit1": 0.20654205607476636,
+          "hit3": 0.33738317757009345,
+          "mrr10": 0.28988429016466366,
+          "coverage": 1
+        },
+        "ours_noInactive": {
+          "n": 1070,
+          "hit1": 0.2794392523364486,
+          "hit3": 0.41682242990654206,
+          "mrr10": 0.366527963210206,
+          "coverage": 1
+        },
+        "ours_noRecency": {
+          "n": 1070,
+          "hit1": 0.2457943925233645,
+          "hit3": 0.3766355140186916,
+          "mrr10": 0.3347600504376203,
+          "coverage": 1
+        },
+        "ours_assigneeOnly": {
+          "n": 1070,
+          "hit1": 0.2803738317757009,
+          "hit3": 0.397196261682243,
+          "mrr10": 0.35571984868713824,
+          "coverage": 1
+        },
+        "ours_perPersonComments": {
+          "n": 1070,
+          "hit1": 0.28130841121495326,
+          "hit3": 0.4205607476635514,
+          "mrr10": 0.37079884290164644,
+          "coverage": 1
+        },
+        "ours_globalRelevance": {
+          "n": 1070,
+          "hit1": 0.2514018691588785,
+          "hit3": 0.4130841121495327,
+          "mrr10": 0.3511292834890965,
+          "coverage": 1
+        }
+      },
+      "sanity": {
+        "perProject": {
+          "KAFKA": {
+            "n": 364,
+            "selfAssigned": 0.5494505494505495,
+            "oracleInEvidence": 0.5604395604395604,
+            "oracleSeenBefore": 0.9230769230769231,
+            "oracleActive180d": 0.8928571428571429,
+            "meanHits": 30,
+            "meanEvidenceTouches": 114.45054945054945
+          },
+          "FLINK": {
+            "n": 479,
+            "selfAssigned": 0.7244258872651357,
+            "oracleInEvidence": 0.5866388308977035,
+            "oracleSeenBefore": 0.8893528183716075,
+            "oracleActive180d": 0.8517745302713987,
+            "meanHits": 30,
+            "meanEvidenceTouches": 119.15240083507307
+          },
+          "IMPALA": {
+            "n": 227,
+            "selfAssigned": 0.73568281938326,
+            "oracleInEvidence": 0.9162995594713657,
+            "oracleSeenBefore": 0.9911894273127754,
+            "oracleActive180d": 0.9823788546255506,
+            "meanHits": 30,
+            "meanEvidenceTouches": 82.7533039647577
+          }
+        },
+        "pooled": {
+          "n": 1070,
+          "selfAssigned": 0.6672897196261682,
+          "oracleInEvidence": 0.6476635514018692,
+          "oracleSeenBefore": 0.922429906542056,
+          "oracleActive180d": 0.8934579439252337,
+          "meanHits": 30,
+          "meanEvidenceTouches": 109.83084112149533
+        }
+      }
+    },
+    "allAskerExcluded": {
+      "description": "Test window, every Fixed/Done issue, asker excluded: self-assigned issues are unwinnable by construction.",
+      "perProject": {
+        "KAFKA": {
+          "ours": {
+            "n": 364,
+            "hit1": 0.03021978021978022,
+            "hit3": 0.06868131868131869,
+            "mrr10": 0.05597854526425955,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 364,
+            "hit1": 0,
+            "hit3": 0,
+            "mrr10": 0,
+            "coverage": 0.9807692307692307
+          },
+          "mostActive": {
+            "n": 364,
+            "hit1": 0.016483516483516484,
+            "hit3": 0.024725274725274724,
+            "mrr10": 0.025277995813710093,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 364,
+            "hit1": 0.027472527472527472,
+            "hit3": 0.054945054945054944,
+            "mrr10": 0.04712519623233908,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 364,
+            "hit1": 0.03021978021978022,
+            "hit3": 0.06043956043956044,
+            "mrr10": 0.053649921507064366,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 364,
+            "hit1": 0.02197802197802198,
+            "hit3": 0.057692307692307696,
+            "mrr10": 0.04553026338740623,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 364,
+            "hit1": 0.038461538461538464,
+            "hit3": 0.07142857142857142,
+            "mrr10": 0.05956850688993546,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 364,
+            "hit1": 0.03021978021978022,
+            "hit3": 0.06868131868131869,
+            "mrr10": 0.05597854526425955,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 364,
+            "hit1": 0.027472527472527472,
+            "hit3": 0.07417582417582418,
+            "mrr10": 0.05717120181405894,
+            "coverage": 1
+          }
+        },
+        "FLINK": {
+          "ours": {
+            "n": 479,
+            "hit1": 0.029227557411273485,
+            "hit3": 0.04384133611691023,
+            "mrr10": 0.04056483414520992,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 479,
+            "hit1": 0,
+            "hit3": 0,
+            "mrr10": 0,
+            "coverage": 1
+          },
+          "mostActive": {
+            "n": 479,
+            "hit1": 0,
+            "hit3": 0.008350730688935281,
+            "mrr10": 0.007660635583391324,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 479,
+            "hit1": 0.022964509394572025,
+            "hit3": 0.031315240083507306,
+            "mrr10": 0.030461941213506975,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 479,
+            "hit1": 0.031315240083507306,
+            "hit3": 0.04384133611691023,
+            "mrr10": 0.04130712131755973,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 479,
+            "hit1": 0.025052192066805846,
+            "hit3": 0.033402922755741124,
+            "mrr10": 0.0339041322861782,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 479,
+            "hit1": 0.031315240083507306,
+            "hit3": 0.037578288100208766,
+            "mrr10": 0.03740679988070384,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 479,
+            "hit1": 0.029227557411273485,
+            "hit3": 0.04384133611691023,
+            "mrr10": 0.04056483414520992,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 479,
+            "hit1": 0.018789144050104383,
+            "hit3": 0.04384133611691023,
+            "mrr10": 0.03566954965702356,
+            "coverage": 1
+          }
+        },
+        "IMPALA": {
+          "ours": {
+            "n": 227,
+            "hit1": 0.08370044052863436,
+            "hit3": 0.16299559471365638,
+            "mrr10": 0.12524998251870498,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 227,
+            "hit1": 0,
+            "hit3": 0,
+            "mrr10": 0,
+            "coverage": 1
+          },
+          "mostActive": {
+            "n": 227,
+            "hit1": 0.05726872246696035,
+            "hit3": 0.10572687224669604,
+            "mrr10": 0.08980490874764001,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 227,
+            "hit1": 0.05286343612334802,
+            "hit3": 0.11013215859030837,
+            "mrr10": 0.09367351933431227,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 227,
+            "hit1": 0.08370044052863436,
+            "hit3": 0.15859030837004406,
+            "mrr10": 0.12434445143696246,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 227,
+            "hit1": 0.08370044052863436,
+            "hit3": 0.13656387665198239,
+            "mrr10": 0.12185511502692117,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 227,
+            "hit1": 0.1013215859030837,
+            "hit3": 0.16740088105726872,
+            "mrr10": 0.13593979441997064,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 227,
+            "hit1": 0.08370044052863436,
+            "hit3": 0.16299559471365638,
+            "mrr10": 0.12524998251870498,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 227,
+            "hit1": 0.08370044052863436,
+            "hit3": 0.15859030837004406,
+            "mrr10": 0.12409446891825744,
+            "coverage": 1
+          }
+        }
+      },
+      "pooled": {
+        "ours": {
+          "n": 1070,
+          "hit1": 0.041121495327102804,
+          "hit3": 0.07757009345794393,
+          "mrr10": 0.06377429164812344,
+          "coverage": 1
+        },
+        "jiraDefault": {
+          "n": 1070,
+          "hit1": 0,
+          "hit3": 0,
+          "mrr10": 0,
+          "coverage": 0.9934579439252337
+        },
+        "mostActive": {
+          "n": 1070,
+          "hit1": 0.017757009345794394,
+          "hit3": 0.03457943925233645,
+          "mrr10": 0.031080700192849718,
+          "coverage": 1
+        },
+        "similarIssues": {
+          "n": 1070,
+          "hit1": 0.0308411214953271,
+          "hit3": 0.056074766355140186,
+          "mrr10": 0.04954086930722446,
+          "coverage": 1
+        },
+        "ours_noInactive": {
+          "n": 1070,
+          "hit1": 0.04205607476635514,
+          "hit3": 0.07383177570093458,
+          "mrr10": 0.06312231122978787,
+          "coverage": 1
+        },
+        "ours_noRecency": {
+          "n": 1070,
+          "hit1": 0.03644859813084112,
+          "hit3": 0.06355140186915888,
+          "mrr10": 0.05651794985907138,
+          "coverage": 1
+        },
+        "ours_assigneeOnly": {
+          "n": 1070,
+          "hit1": 0.048598130841121495,
+          "hit3": 0.07663551401869159,
+          "mrr10": 0.06584965138703455,
+          "coverage": 1
+        },
+        "ours_perPersonComments": {
+          "n": 1070,
+          "hit1": 0.041121495327102804,
+          "hit3": 0.07757009345794393,
+          "mrr10": 0.06377429164812344,
+          "coverage": 1
+        },
+        "ours_globalRelevance": {
+          "n": 1070,
+          "hit1": 0.03551401869158879,
+          "hit3": 0.07850467289719626,
+          "mrr10": 0.061743435692033825,
+          "coverage": 1
+        }
+      },
+      "sanity": {
+        "perProject": {
+          "KAFKA": {
+            "n": 364,
+            "selfAssigned": 0.5494505494505495,
+            "oracleInEvidence": 0.5604395604395604,
+            "oracleSeenBefore": 0.9230769230769231,
+            "oracleActive180d": 0.8928571428571429,
+            "meanHits": 30,
+            "meanEvidenceTouches": 114.45054945054945
+          },
+          "FLINK": {
+            "n": 479,
+            "selfAssigned": 0.7244258872651357,
+            "oracleInEvidence": 0.5866388308977035,
+            "oracleSeenBefore": 0.8893528183716075,
+            "oracleActive180d": 0.8517745302713987,
+            "meanHits": 30,
+            "meanEvidenceTouches": 119.15240083507307
+          },
+          "IMPALA": {
+            "n": 227,
+            "selfAssigned": 0.73568281938326,
+            "oracleInEvidence": 0.9162995594713657,
+            "oracleSeenBefore": 0.9911894273127754,
+            "oracleActive180d": 0.9823788546255506,
+            "meanHits": 30,
+            "meanEvidenceTouches": 82.7533039647577
+          }
+        },
+        "pooled": {
+          "n": 1070,
+          "selfAssigned": 0.6672897196261682,
+          "oracleInEvidence": 0.6476635514018692,
+          "oracleSeenBefore": 0.922429906542056,
+          "oracleActive180d": 0.8934579439252337,
+          "meanHits": 30,
+          "meanEvidenceTouches": 109.83084112149533
+        }
+      }
+    },
+    "devPrimary": {
+      "description": "Replication on the 6 months before S (also the window used to pick suggested parameters).",
+      "perProject": {
+        "KAFKA": {
+          "ours": {
+            "n": 402,
+            "hit1": 0.10199004975124377,
+            "hit3": 0.18407960199004975,
+            "mrr10": 0.1606975045407882,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 402,
+            "hit1": 0.0024875621890547263,
+            "hit3": 0.0024875621890547263,
+            "mrr10": 0.0024875621890547263,
+            "coverage": 0.9676616915422885
+          },
+          "mostActive": {
+            "n": 402,
+            "hit1": 0.06965174129353234,
+            "hit3": 0.2064676616915423,
+            "mrr10": 0.1459359946300246,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 402,
+            "hit1": 0.08955223880597014,
+            "hit3": 0.16169154228855723,
+            "mrr10": 0.13789090262970868,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 402,
+            "hit1": 0.10199004975124377,
+            "hit3": 0.18407960199004975,
+            "mrr10": 0.1594231224828241,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 402,
+            "hit1": 0.0845771144278607,
+            "hit3": 0.15671641791044777,
+            "mrr10": 0.13897674326778814,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 402,
+            "hit1": 0.10199004975124377,
+            "hit3": 0.19154228855721392,
+            "mrr10": 0.1632285003553661,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 402,
+            "hit1": 0.10199004975124377,
+            "hit3": 0.18407960199004975,
+            "mrr10": 0.1606975045407882,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 402,
+            "hit1": 0.09203980099502487,
+            "hit3": 0.17164179104477612,
+            "mrr10": 0.15522585485272064,
+            "coverage": 1
+          }
+        },
+        "FLINK": {
+          "ours": {
+            "n": 115,
+            "hit1": 0.12173913043478261,
+            "hit3": 0.1826086956521739,
+            "mrr10": 0.1799861973775017,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 115,
+            "hit1": 0,
+            "hit3": 0,
+            "mrr10": 0,
+            "coverage": 1
+          },
+          "mostActive": {
+            "n": 115,
+            "hit1": 0,
+            "hit3": 0.06086956521739131,
+            "mrr10": 0.03696687370600414,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 115,
+            "hit1": 0.09565217391304348,
+            "hit3": 0.1565217391304348,
+            "mrr10": 0.13988957902001378,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 115,
+            "hit1": 0.12173913043478261,
+            "hit3": 0.17391304347826086,
+            "mrr10": 0.17194271911663214,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 115,
+            "hit1": 0.11304347826086956,
+            "hit3": 0.1565217391304348,
+            "mrr10": 0.16026570048309177,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 115,
+            "hit1": 0.11304347826086956,
+            "hit3": 0.21739130434782608,
+            "mrr10": 0.1698550724637681,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 115,
+            "hit1": 0.12173913043478261,
+            "hit3": 0.1826086956521739,
+            "mrr10": 0.1799861973775017,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 115,
+            "hit1": 0.11304347826086956,
+            "hit3": 0.23478260869565218,
+            "mrr10": 0.17855072463768112,
+            "coverage": 1
+          }
+        },
+        "IMPALA": {
+          "ours": {
+            "n": 87,
+            "hit1": 0.26436781609195403,
+            "hit3": 0.47126436781609193,
+            "mrr10": 0.38714650611202334,
+            "coverage": 1
+          },
+          "jiraDefault": {
+            "n": 87,
+            "hit1": 0,
+            "hit3": 0,
+            "mrr10": 0,
+            "coverage": 1
+          },
+          "mostActive": {
+            "n": 87,
+            "hit1": 0.16091954022988506,
+            "hit3": 0.27586206896551724,
+            "mrr10": 0.2647099069512862,
+            "coverage": 1
+          },
+          "similarIssues": {
+            "n": 87,
+            "hit1": 0.20689655172413793,
+            "hit3": 0.42528735632183906,
+            "mrr10": 0.3372377303411785,
+            "coverage": 1
+          },
+          "ours_noInactive": {
+            "n": 87,
+            "hit1": 0.26436781609195403,
+            "hit3": 0.47126436781609193,
+            "mrr10": 0.3844006568144499,
+            "coverage": 1
+          },
+          "ours_noRecency": {
+            "n": 87,
+            "hit1": 0.19540229885057472,
+            "hit3": 0.45977011494252873,
+            "mrr10": 0.34591771574530183,
+            "coverage": 1
+          },
+          "ours_assigneeOnly": {
+            "n": 87,
+            "hit1": 0.27586206896551724,
+            "hit3": 0.47126436781609193,
+            "mrr10": 0.3949005655902208,
+            "coverage": 1
+          },
+          "ours_perPersonComments": {
+            "n": 87,
+            "hit1": 0.26436781609195403,
+            "hit3": 0.47126436781609193,
+            "mrr10": 0.38714650611202334,
+            "coverage": 1
+          },
+          "ours_globalRelevance": {
+            "n": 87,
+            "hit1": 0.22988505747126436,
+            "hit3": 0.4827586206896552,
+            "mrr10": 0.3771118409049443,
+            "coverage": 1
+          }
+        }
+      },
+      "pooled": {
+        "ours": {
+          "n": 604,
+          "hit1": 0.1291390728476821,
+          "hit3": 0.2251655629139073,
+          "mrr10": 0.1969876747608536,
+          "coverage": 1
+        },
+        "jiraDefault": {
+          "n": 604,
+          "hit1": 0.0016556291390728477,
+          "hit3": 0.0016556291390728477,
+          "mrr10": 0.0016556291390728477,
+          "coverage": 0.9784768211920529
+        },
+        "mostActive": {
+          "n": 604,
+          "hit1": 0.0695364238410596,
+          "hit3": 0.18874172185430463,
+          "mrr10": 0.14229672553348063,
+          "coverage": 1
+        },
+        "similarIssues": {
+          "n": 604,
+          "hit1": 0.1076158940397351,
+          "hit3": 0.1986754966887417,
+          "mrr10": 0.16698530957636917,
+          "coverage": 1
+        },
+        "ours_noInactive": {
+          "n": 604,
+          "hit1": 0.1291390728476821,
+          "hit3": 0.22350993377483444,
+          "mrr10": 0.19421252496583624,
+          "coverage": 1
+        },
+        "ours_noRecency": {
+          "n": 604,
+          "hit1": 0.10596026490066225,
+          "hit3": 0.20033112582781457,
+          "mrr10": 0.17283782718385368,
+          "coverage": 1
+        },
+        "ours_assigneeOnly": {
+          "n": 604,
+          "hit1": 0.1291390728476821,
+          "hit3": 0.2367549668874172,
+          "mrr10": 0.19786016503731735,
+          "coverage": 1
+        },
+        "ours_perPersonComments": {
+          "n": 604,
+          "hit1": 0.1291390728476821,
+          "hit3": 0.2251655629139073,
+          "mrr10": 0.1969876747608536,
+          "coverage": 1
+        },
+        "ours_globalRelevance": {
+          "n": 604,
+          "hit1": 0.11589403973509933,
+          "hit3": 0.22847682119205298,
+          "mrr10": 0.19162724692526015,
+          "coverage": 1
+        }
+      },
+      "sanity": {
+        "perProject": {
+          "KAFKA": {
+            "n": 402,
+            "selfAssigned": 0,
+            "oracleInEvidence": 0.417910447761194,
+            "oracleSeenBefore": 0.9104477611940298,
+            "oracleActive180d": 0.9079601990049752,
+            "meanHits": 30,
+            "meanEvidenceTouches": 112.28855721393035
+          },
+          "FLINK": {
+            "n": 115,
+            "selfAssigned": 0,
+            "oracleInEvidence": 0.43478260869565216,
+            "oracleSeenBefore": 0.8782608695652174,
+            "oracleActive180d": 0.8260869565217391,
+            "meanHits": 30,
+            "meanEvidenceTouches": 120.30434782608695
+          },
+          "IMPALA": {
+            "n": 87,
+            "selfAssigned": 0,
+            "oracleInEvidence": 0.7816091954022989,
+            "oracleSeenBefore": 0.9080459770114943,
+            "oracleActive180d": 0.896551724137931,
+            "meanHits": 30,
+            "meanEvidenceTouches": 90.24137931034483
+          }
+        },
+        "pooled": {
+          "n": 604,
+          "selfAssigned": 0,
+          "oracleInEvidence": 0.4735099337748344,
+          "oracleSeenBefore": 0.9039735099337748,
+          "oracleActive180d": 0.890728476821192,
+          "meanHits": 30,
+          "meanEvidenceTouches": 110.63907284768212
+        }
+      }
+    }
+  },
+  "bootstrap": {
+    "slice": "primary",
+    "bestBaseline": "similarIssues",
+    "hit3": {
+      "methods": {
+        "ours": {
+          "mean": 0.23314606741573032,
+          "lo": 0.19101123595505617,
+          "hi": 0.27247191011235955
+        },
+        "jiraDefault": {
+          "mean": 0,
+          "lo": 0,
+          "hi": 0
+        },
+        "mostActive": {
+          "mean": 0.10393258426966293,
+          "lo": 0.07584269662921349,
+          "hi": 0.1348314606741573
+        },
+        "similarIssues": {
+          "mean": 0.16853932584269662,
+          "lo": 0.12921348314606743,
+          "hi": 0.2050561797752809
+        },
+        "ours_noInactive": {
+          "mean": 0.22191011235955055,
+          "lo": 0.1797752808988764,
+          "hi": 0.2612359550561798
+        },
+        "ours_noRecency": {
+          "mean": 0.19101123595505617,
+          "lo": 0.15168539325842698,
+          "hi": 0.2303370786516854
+        },
+        "ours_assigneeOnly": {
+          "mean": 0.2303370786516854,
+          "lo": 0.18820224719101122,
+          "hi": 0.2696629213483146
+        },
+        "ours_perPersonComments": {
+          "mean": 0.23314606741573032,
+          "lo": 0.19101123595505617,
+          "hi": 0.27247191011235955
+        },
+        "ours_globalRelevance": {
+          "mean": 0.23595505617977527,
+          "lo": 0.19382022471910113,
+          "hi": 0.27808988764044945
+        }
+      },
+      "diffs": {
+        "ours - jiraDefault": {
+          "mean": 0.23314606741573032,
+          "lo": 0.19101123595505617,
+          "hi": 0.27247191011235955,
+          "pNotBetter": 0
+        },
+        "ours - mostActive": {
+          "mean": 0.1292134831460674,
+          "lo": 0.08419943820224719,
+          "hi": 0.17415730337078653,
+          "pNotBetter": 0
+        },
+        "ours - similarIssues": {
+          "mean": 0.0646067415730337,
+          "lo": 0.03089887640449438,
+          "hi": 0.10393258426966293,
+          "pNotBetter": 0
+        },
+        "ours_noInactive - ours": {
+          "mean": -0.011235955056179775,
+          "lo": -0.025280898876404494,
+          "hi": 0,
+          "pNotBetter": 0.984
+        },
+        "ours_noRecency - ours": {
+          "mean": -0.04213483146067415,
+          "lo": -0.06741573033707865,
+          "hi": -0.016853932584269662,
+          "pNotBetter": 1
+        },
+        "ours_assigneeOnly - ours": {
+          "mean": -0.002808988764044923,
+          "lo": -0.028089887640449437,
+          "hi": 0.019662921348314606,
+          "pNotBetter": 0.648
+        },
+        "ours_perPersonComments - ours": {
+          "mean": 0,
+          "lo": 0,
+          "hi": 0,
+          "pNotBetter": 1
+        },
+        "ours_globalRelevance - ours": {
+          "mean": 0.0028089887640449507,
+          "lo": -0.016924157303370782,
+          "hi": 0.025280898876404494,
+          "pNotBetter": 0.437
+        }
+      }
+    },
+    "hit1": {
+      "methods": {
+        "ours": {
+          "mean": 0.12359550561797752,
+          "lo": 0.0898876404494382,
+          "hi": 0.15730337078651685
+        },
+        "jiraDefault": {
+          "mean": 0,
+          "lo": 0,
+          "hi": 0
+        },
+        "mostActive": {
+          "mean": 0.05337078651685393,
+          "lo": 0.03089887640449438,
+          "hi": 0.07584269662921349
+        },
+        "similarIssues": {
+          "mean": 0.09269662921348315,
+          "lo": 0.06179775280898876,
+          "hi": 0.12359550561797752
+        },
+        "ours_noInactive": {
+          "mean": 0.12640449438202248,
+          "lo": 0.09269662921348315,
+          "hi": 0.1601123595505618
+        },
+        "ours_noRecency": {
+          "mean": 0.10955056179775281,
+          "lo": 0.07865168539325842,
+          "hi": 0.1404494382022472
+        },
+        "ours_assigneeOnly": {
+          "mean": 0.14606741573033707,
+          "lo": 0.10955056179775281,
+          "hi": 0.1797752808988764
+        },
+        "ours_perPersonComments": {
+          "mean": 0.12359550561797752,
+          "lo": 0.0898876404494382,
+          "hi": 0.15730337078651685
+        },
+        "ours_globalRelevance": {
+          "mean": 0.10674157303370786,
+          "lo": 0.07584269662921349,
+          "hi": 0.13764044943820225
+        }
+      },
+      "diffs": {
+        "ours - jiraDefault": {
+          "mean": 0.12359550561797752,
+          "lo": 0.0898876404494382,
+          "hi": 0.15730337078651685,
+          "pNotBetter": 0
+        },
+        "ours - mostActive": {
+          "mean": 0.0702247191011236,
+          "lo": 0.03082865168539326,
+          "hi": 0.10955056179775281,
+          "pNotBetter": 0
+        },
+        "ours - similarIssues": {
+          "mean": 0.030898876404494374,
+          "lo": 0.002738764044943824,
+          "hi": 0.06179775280898876,
+          "pNotBetter": 0.025
+        },
+        "ours_noInactive - ours": {
+          "mean": 0.0028089887640449507,
+          "lo": 0,
+          "hi": 0.008426966292134831,
+          "pNotBetter": 0.365
+        },
+        "ours_noRecency - ours": {
+          "mean": -0.014044943820224712,
+          "lo": -0.033707865168539325,
+          "hi": 0.0056179775280898875,
+          "pNotBetter": 0.951
+        },
+        "ours_assigneeOnly - ours": {
+          "mean": 0.02247191011235955,
+          "lo": 0,
+          "hi": 0.042134831460674156,
+          "pNotBetter": 0.032
+        },
+        "ours_perPersonComments - ours": {
+          "mean": 0,
+          "lo": 0,
+          "hi": 0,
+          "pNotBetter": 1
+        },
+        "ours_globalRelevance - ours": {
+          "mean": -0.016853932584269662,
+          "lo": -0.03651685393258427,
+          "hi": 0,
+          "pNotBetter": 0.981
+        }
+      }
+    },
+    "mrr10": {
+      "methods": {
+        "ours": {
+          "mean": 0.19168115748171935,
+          "lo": 0.15866280430711618,
+          "hi": 0.22182581482967723
+        },
+        "jiraDefault": {
+          "mean": 0,
+          "lo": 0,
+          "hi": 0
+        },
+        "mostActive": {
+          "mean": 0.09341671125378989,
+          "lo": 0.07143768392188335,
+          "hi": 0.11680697677010883
+        },
+        "similarIssues": {
+          "mean": 0.1489009274121634,
+          "lo": 0.11769420478865705,
+          "hi": 0.1782188001605137
+        },
+        "ours_noInactive": {
+          "mean": 0.18972155341537364,
+          "lo": 0.15634318708756917,
+          "hi": 0.22098930466381309
+        },
+        "ours_noRecency": {
+          "mean": 0.1698713661494561,
+          "lo": 0.13761982789370444,
+          "hi": 0.2006221575708936
+        },
+        "ours_assigneeOnly": {
+          "mean": 0.19791889602282856,
+          "lo": 0.1615216749152845,
+          "hi": 0.2301498127340824
+        },
+        "ours_perPersonComments": {
+          "mean": 0.19168115748171935,
+          "lo": 0.15866280430711618,
+          "hi": 0.22182581482967723
+        },
+        "ours_globalRelevance": {
+          "mean": 0.18557718031032638,
+          "lo": 0.15325611400927416,
+          "hi": 0.2151718554931336
+        }
+      },
+      "diffs": {
+        "ours - jiraDefault": {
+          "mean": 0.19168115748171935,
+          "lo": 0.15866280430711618,
+          "hi": 0.22182581482967723,
+          "pNotBetter": 0
+        },
+        "ours - mostActive": {
+          "mean": 0.09826444622792946,
+          "lo": 0.06111392567326565,
+          "hi": 0.132249364633494,
+          "pNotBetter": 0
+        },
+        "ours - similarIssues": {
+          "mean": 0.04278023006955595,
+          "lo": 0.019985648519707522,
+          "hi": 0.06676807450508301,
+          "pNotBetter": 0
+        },
+        "ours_noInactive - ours": {
+          "mean": -0.0019596040663457104,
+          "lo": -0.006615447208846074,
+          "hi": 0.004519518013197773,
+          "pNotBetter": 0.756
+        },
+        "ours_noRecency - ours": {
+          "mean": -0.02180979133226324,
+          "lo": -0.03523617241840558,
+          "hi": -0.008401886035313026,
+          "pNotBetter": 1
+        },
+        "ours_assigneeOnly - ours": {
+          "mean": 0.006237738541109206,
+          "lo": -0.007958885098983457,
+          "hi": 0.021618206037096417,
+          "pNotBetter": 0.206
+        },
+        "ours_perPersonComments - ours": {
+          "mean": 0,
+          "lo": 0,
+          "hi": 0,
+          "pNotBetter": 1
+        },
+        "ours_globalRelevance - ours": {
+          "mean": -0.006103977171392966,
+          "lo": -0.017203244827893694,
+          "hi": 0.005534766809345474,
+          "pNotBetter": 0.864
+        }
+      }
+    },
+    "devReplication": {
+      "slice": "devPrimary",
+      "hit1": {
+        "ours - jiraDefault": {
+          "mean": 0.12748344370860926,
+          "lo": 0.10260761589403973,
+          "hi": 0.15562913907284767,
+          "pNotBetter": 0
+        },
+        "ours - mostActive": {
+          "mean": 0.059602649006622516,
+          "lo": 0.02975993377483444,
+          "hi": 0.09105960264900662,
+          "pNotBetter": 0
+        },
+        "ours - similarIssues": {
+          "mean": 0.02152317880794702,
+          "lo": -0.0033526490066225142,
+          "hi": 0.04470198675496689,
+          "pNotBetter": 0.052
+        }
+      },
+      "hit3": {
+        "ours - jiraDefault": {
+          "mean": 0.22350993377483444,
+          "lo": 0.19039735099337748,
+          "hi": 0.25496688741721857,
+          "pNotBetter": 0
+        },
+        "ours - mostActive": {
+          "mean": 0.03642384105960267,
+          "lo": 0,
+          "hi": 0.0728476821192053,
+          "pNotBetter": 0.028
+        },
+        "ours - similarIssues": {
+          "mean": 0.026490066225165587,
+          "lo": -0.0016556291390728477,
+          "hi": 0.052980132450331126,
+          "pNotBetter": 0.035
+        }
+      }
+    }
+  },
+  "sweep": {
+    "note": "Sensitivity of rankExperts() options. Ranked on the dev window (6 months before S), then read off the test window, so test numbers for the chosen row are not tuned on test.",
+    "grid": {
+      "halfLifeDays": [
+        30,
+        90,
+        180,
+        365,
+        730,
+        1000000000
+      ],
+      "maxEvidence": [
+        5,
+        10,
+        20,
+        30
+      ],
+      "commenter": [
+        0,
+        0.1,
+        0.2,
+        0.45,
+        0.7
+      ],
+      "reporter": [
+        0,
+        0.25,
+        0.5
+      ]
+    },
+    "configsTried": 360,
+    "default": {
+      "config": {
+        "halfLifeDays": 180,
+        "maxEvidence": 30,
+        "commenter": 0.45,
+        "reporter": 0.25
+      },
+      "dev": {
+        "n": 604,
+        "hit1": 0.1291390728476821,
+        "hit3": 0.2251655629139073,
+        "mrr10": 0.1969876747608536
+      },
+      "test": {
+        "n": 356,
+        "hit1": 0.12359550561797752,
+        "hit3": 0.23314606741573032,
+        "mrr10": 0.19168115748171935
+      }
+    },
+    "bestOnDev": {
+      "config": {
+        "halfLifeDays": 180,
+        "maxEvidence": 30,
+        "commenter": 0,
+        "reporter": 0
+      },
+      "dev": {
+        "n": 604,
+        "hit1": 0.1291390728476821,
+        "hit3": 0.2367549668874172,
+        "mrr10": 0.19936862714180592
+      },
+      "test": {
+        "n": 356,
+        "hit1": 0.14606741573033707,
+        "hit3": 0.2303370786516854,
+        "mrr10": 0.1996511057606563
+      },
+      "testDiffVsDefault": {
+        "hit1": {
+          "mean": 0.02247191011235955,
+          "lo": 0,
+          "hi": 0.042134831460674156,
+          "pNotBetter": 0.032
+        },
+        "hit3": {
+          "mean": -0.002808988764044923,
+          "lo": -0.028089887640449437,
+          "hi": 0.019662921348314606,
+          "pNotBetter": 0.648
+        }
+      }
+    },
+    "bestOnDevByHit1": {
+      "config": {
+        "halfLifeDays": 90,
+        "maxEvidence": 30,
+        "commenter": 0.2,
+        "reporter": 0.25
+      },
+      "dev": {
+        "n": 604,
+        "hit1": 0.1357615894039735,
+        "hit3": 0.23178807947019867,
+        "mrr10": 0.2037665562913907
+      },
+      "test": {
+        "n": 356,
+        "hit1": 0.13764044943820225,
+        "hit3": 0.2247191011235955,
+        "mrr10": 0.19622458533975398
+      },
+      "testDiffVsDefault": {
+        "hit1": {
+          "mean": 0.014044943820224726,
+          "lo": -0.0028089887640449437,
+          "hi": 0.033707865168539325,
+          "pNotBetter": 0.086
+        },
+        "hit3": {
+          "mean": -0.008426966292134824,
+          "lo": -0.025280898876404494,
+          "hi": 0.008426966292134831,
+          "pNotBetter": 0.878
+        }
+      }
+    },
+    "top10OnDev": [
+      {
+        "config": {
+          "halfLifeDays": 180,
+          "maxEvidence": 30,
+          "commenter": 0,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.1291390728476821,
+          "hit3": 0.2367549668874172,
+          "mrr10": 0.19936862714180592
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.14606741573033707,
+          "hit3": 0.2303370786516854,
+          "mrr10": 0.1996511057606563
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 180,
+          "maxEvidence": 30,
+          "commenter": 0.1,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.12748344370860928,
+          "hit3": 0.2367549668874172,
+          "mrr10": 0.1981170503521497
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.1404494382022472,
+          "hit3": 0.23876404494382023,
+          "mrr10": 0.19838929017299808
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 180,
+          "maxEvidence": 30,
+          "commenter": 0.2,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.12582781456953643,
+          "hit3": 0.23509933774834438,
+          "mrr10": 0.19738515715336907
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.1404494382022472,
+          "hit3": 0.2303370786516854,
+          "mrr10": 0.1990190832887463
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 90,
+          "maxEvidence": 30,
+          "commenter": 0.2,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.13410596026490065,
+          "hit3": 0.23344370860927152,
+          "mrr10": 0.20362530221801747
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.13764044943820225,
+          "hit3": 0.22752808988764045,
+          "mrr10": 0.19898229891207425
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 90,
+          "maxEvidence": 30,
+          "commenter": 0.45,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.13079470198675497,
+          "hit3": 0.23344370860927152,
+          "mrr10": 0.2019328813202986
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.1404494382022472,
+          "hit3": 0.2443820224719101,
+          "mrr10": 0.20299736935972884
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 180,
+          "maxEvidence": 30,
+          "commenter": 0.45,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.12748344370860928,
+          "hit3": 0.23344370860927152,
+          "mrr10": 0.19901582045621782
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.1348314606741573,
+          "hit3": 0.24157303370786518,
+          "mrr10": 0.19969346352773318
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 180,
+          "maxEvidence": 30,
+          "commenter": 0.1,
+          "reporter": 0.25
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.12582781456953643,
+          "hit3": 0.23344370860927152,
+          "mrr10": 0.19702380952380946
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.13202247191011235,
+          "hit3": 0.22191011235955055,
+          "mrr10": 0.19299870697342608
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 365,
+          "maxEvidence": 30,
+          "commenter": 0,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.12417218543046357,
+          "hit3": 0.23344370860927152,
+          "mrr10": 0.19447072427204878
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.12921348314606743,
+          "hit3": 0.21910112359550563,
+          "mrr10": 0.18797485286249327
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 90,
+          "maxEvidence": 30,
+          "commenter": 0.2,
+          "reporter": 0.25
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.1357615894039735,
+          "hit3": 0.23178807947019867,
+          "mrr10": 0.2037665562913907
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.13764044943820225,
+          "hit3": 0.2247191011235955,
+          "mrr10": 0.19622458533975398
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 90,
+          "maxEvidence": 30,
+          "commenter": 0.1,
+          "reporter": 0.25
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.13245033112582782,
+          "hit3": 0.23178807947019867,
+          "mrr10": 0.2015919005571324
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.1404494382022472,
+          "hit3": 0.21910112359550563,
+          "mrr10": 0.19680533261993943
+        }
+      }
+    ],
+    "top10OnDevByHit1": [
+      {
+        "config": {
+          "halfLifeDays": 90,
+          "maxEvidence": 30,
+          "commenter": 0.2,
+          "reporter": 0.25
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.1357615894039735,
+          "hit3": 0.23178807947019867,
+          "mrr10": 0.2037665562913907
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.13764044943820225,
+          "hit3": 0.2247191011235955,
+          "mrr10": 0.19622458533975398
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 90,
+          "maxEvidence": 30,
+          "commenter": 0.1,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.1357615894039735,
+          "hit3": 0.2251655629139073,
+          "mrr10": 0.2032205928729108
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.14606741573033707,
+          "hit3": 0.22752808988764045,
+          "mrr10": 0.20161516853932585
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 90,
+          "maxEvidence": 30,
+          "commenter": 0.2,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.13410596026490065,
+          "hit3": 0.23344370860927152,
+          "mrr10": 0.20362530221801747
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.13764044943820225,
+          "hit3": 0.22752808988764045,
+          "mrr10": 0.19898229891207425
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 30,
+          "maxEvidence": 30,
+          "commenter": 0,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.13410596026490065,
+          "hit3": 0.22847682119205298,
+          "mrr10": 0.202360585514559
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.12359550561797752,
+          "hit3": 0.22191011235955055,
+          "mrr10": 0.18703963795255935
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 30,
+          "maxEvidence": 30,
+          "commenter": 0.2,
+          "reporter": 0.5
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.13410596026490065,
+          "hit3": 0.2185430463576159,
+          "mrr10": 0.1998245821507411
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.1348314606741573,
+          "hit3": 0.21629213483146068,
+          "mrr10": 0.19205345996076337
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 30,
+          "maxEvidence": 30,
+          "commenter": 0.2,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.13245033112582782,
+          "hit3": 0.23013245033112584,
+          "mrr10": 0.20230079890675914
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.12921348314606743,
+          "hit3": 0.21910112359550563,
+          "mrr10": 0.19025882825040133
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 90,
+          "maxEvidence": 30,
+          "commenter": 0,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.13245033112582782,
+          "hit3": 0.22682119205298013,
+          "mrr10": 0.20182644801850105
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.14325842696629212,
+          "hit3": 0.2247191011235955,
+          "mrr10": 0.19793784555020513
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 90,
+          "maxEvidence": 30,
+          "commenter": 0.1,
+          "reporter": 0.25
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.13245033112582782,
+          "hit3": 0.23178807947019867,
+          "mrr10": 0.2015919005571324
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.1404494382022472,
+          "hit3": 0.21910112359550563,
+          "mrr10": 0.19680533261993943
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 30,
+          "maxEvidence": 30,
+          "commenter": 0.45,
+          "reporter": 0
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.13245033112582782,
+          "hit3": 0.2251655629139073,
+          "mrr10": 0.20150517712603813
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.13764044943820225,
+          "hit3": 0.22752808988764045,
+          "mrr10": 0.19537074192973075
+        }
+      },
+      {
+        "config": {
+          "halfLifeDays": 30,
+          "maxEvidence": 30,
+          "commenter": 0,
+          "reporter": 0.25
+        },
+        "dev": {
+          "n": 604,
+          "hit1": 0.13245033112582782,
+          "hit3": 0.22682119205298013,
+          "mrr10": 0.20109258383265002
+        },
+        "test": {
+          "n": 356,
+          "hit1": 0.12359550561797752,
+          "hit3": 0.21067415730337077,
+          "mrr10": 0.18404003923666845
+        }
+      }
+    ],
+    "marginal": {
+      "halfLifeDays": [
+        {
+          "value": 30,
+          "dev": {
+            "n": 604,
+            "hit1": 0.13245033112582782,
+            "hit3": 0.2185430463576159,
+            "mrr10": 0.19889361925785773
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.13202247191011235,
+            "hit3": 0.21629213483146068,
+            "mrr10": 0.19160981808453725
+          }
+        },
+        {
+          "value": 90,
+          "dev": {
+            "n": 604,
+            "hit1": 0.1291390728476821,
+            "hit3": 0.22847682119205298,
+            "mrr10": 0.19997766214653634
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.1348314606741573,
+            "hit3": 0.23595505617977527,
+            "mrr10": 0.1970015159621902
+          }
+        },
+        {
+          "value": 180,
+          "dev": {
+            "n": 604,
+            "hit1": 0.1291390728476821,
+            "hit3": 0.2251655629139073,
+            "mrr10": 0.1969876747608536
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.12359550561797752,
+            "hit3": 0.23314606741573032,
+            "mrr10": 0.19168115748171935
+          }
+        },
+        {
+          "value": 365,
+          "dev": {
+            "n": 604,
+            "hit1": 0.12086092715231789,
+            "hit3": 0.22019867549668873,
+            "mrr10": 0.1903447913381688
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.12640449438202248,
+            "hit3": 0.2247191011235955,
+            "mrr10": 0.18945068664169792
+          }
+        },
+        {
+          "value": 730,
+          "dev": {
+            "n": 604,
+            "hit1": 0.11754966887417219,
+            "hit3": 0.21688741721854304,
+            "mrr10": 0.18572545464101756
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.12078651685393259,
+            "hit3": 0.21910112359550563,
+            "mrr10": 0.183572989120742
+          }
+        },
+        {
+          "value": 1000000000,
+          "dev": {
+            "n": 604,
+            "hit1": 0.10596026490066225,
+            "hit3": 0.20033112582781457,
+            "mrr10": 0.17283782718385368
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.10955056179775281,
+            "hit3": 0.19101123595505617,
+            "mrr10": 0.1698713661494561
+          }
+        }
+      ],
+      "maxEvidence": [
+        {
+          "value": 5,
+          "dev": {
+            "n": 604,
+            "hit1": 0.09271523178807947,
+            "hit3": 0.173841059602649,
+            "mrr10": 0.13448307579102284
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.11797752808988764,
+            "hit3": 0.19662921348314608,
+            "mrr10": 0.15908908507223116
+          }
+        },
+        {
+          "value": 10,
+          "dev": {
+            "n": 604,
+            "hit1": 0.12417218543046357,
+            "hit3": 0.20033112582781457,
+            "mrr10": 0.17661423841059606
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.11797752808988764,
+            "hit3": 0.21629213483146068,
+            "mrr10": 0.17407370251471382
+          }
+        },
+        {
+          "value": 20,
+          "dev": {
+            "n": 604,
+            "hit1": 0.11754966887417219,
+            "hit3": 0.21357615894039736,
+            "mrr10": 0.18457702617470834
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.14325842696629212,
+            "hit3": 0.22191011235955055,
+            "mrr10": 0.1966882914214376
+          }
+        },
+        {
+          "value": 30,
+          "dev": {
+            "n": 604,
+            "hit1": 0.1291390728476821,
+            "hit3": 0.2251655629139073,
+            "mrr10": 0.1969876747608536
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.12359550561797752,
+            "hit3": 0.23314606741573032,
+            "mrr10": 0.19168115748171935
+          }
+        }
+      ],
+      "commenter": [
+        {
+          "value": 0,
+          "dev": {
+            "n": 604,
+            "hit1": 0.12582781456953643,
+            "hit3": 0.23178807947019867,
+            "mrr10": 0.19701658257121837
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.13202247191011235,
+            "hit3": 0.2247191011235955,
+            "mrr10": 0.1911227037631532
+          }
+        },
+        {
+          "value": 0.1,
+          "dev": {
+            "n": 604,
+            "hit1": 0.12582781456953643,
+            "hit3": 0.23344370860927152,
+            "mrr10": 0.19702380952380946
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.13202247191011235,
+            "hit3": 0.22191011235955055,
+            "mrr10": 0.19299870697342608
+          }
+        },
+        {
+          "value": 0.2,
+          "dev": {
+            "n": 604,
+            "hit1": 0.12251655629139073,
+            "hit3": 0.23178807947019867,
+            "mrr10": 0.19573609797119726
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.12921348314606743,
+            "hit3": 0.2303370786516854,
+            "mrr10": 0.19324616550740148
+          }
+        },
+        {
+          "value": 0.45,
+          "dev": {
+            "n": 604,
+            "hit1": 0.1291390728476821,
+            "hit3": 0.2251655629139073,
+            "mrr10": 0.1969876747608536
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.12359550561797752,
+            "hit3": 0.23314606741573032,
+            "mrr10": 0.19168115748171935
+          }
+        },
+        {
+          "value": 0.7,
+          "dev": {
+            "n": 604,
+            "hit1": 0.12086092715231789,
+            "hit3": 0.21357615894039736,
+            "mrr10": 0.18928505729002423
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.11235955056179775,
+            "hit3": 0.21629213483146068,
+            "mrr10": 0.1818987426431247
+          }
+        }
+      ],
+      "reporter": [
+        {
+          "value": 0,
+          "dev": {
+            "n": 604,
+            "hit1": 0.12748344370860928,
+            "hit3": 0.23344370860927152,
+            "mrr10": 0.19901582045621782
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.1348314606741573,
+            "hit3": 0.24157303370786518,
+            "mrr10": 0.19969346352773318
+          }
+        },
+        {
+          "value": 0.25,
+          "dev": {
+            "n": 604,
+            "hit1": 0.1291390728476821,
+            "hit3": 0.2251655629139073,
+            "mrr10": 0.1969876747608536
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.12359550561797752,
+            "hit3": 0.23314606741573032,
+            "mrr10": 0.19168115748171935
+          }
+        },
+        {
+          "value": 0.5,
+          "dev": {
+            "n": 604,
+            "hit1": 0.12251655629139073,
+            "hit3": 0.22350993377483444,
+            "mrr10": 0.19134868075265427
+          },
+          "test": {
+            "n": 356,
+            "hit1": 0.12359550561797752,
+            "hit3": 0.2303370786516854,
+            "mrr10": 0.18968253968253979
+          }
+        }
+      ]
+    }
+  }
+}
