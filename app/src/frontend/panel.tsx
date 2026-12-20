@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import ForgeReconciler, { Box, Button, ButtonGroup, Heading, Inline, SectionMessage, Spinner, Stack, Text, TextArea, useProductContext } from "@forge/react";
-import { AnswerBlock, call, cardStyle, type Hydrated, Journey, StatusLozenge, subscribeChanges, WhyCard } from "./shared";
+import { AnswerBlock, call, cardStyle, type Hydrated, Journey, StatusLozenge, subscribeChanges, useDraft, WhyCard } from "./shared";
 
 type PanelData = { me?: string; issueKey: string; questions: Hydrated[] };
 
@@ -8,8 +8,8 @@ function Panel() {
   const ctx = useProductContext();
   const issueKey = (ctx?.extension as { issue?: { key?: string } } | undefined)?.issue?.key;
   const [data, setData] = useState<PanelData | null>(null);
-  const [draft, setDraft] = useState("");
-  const [answer, setAnswer] = useState("");
+  const draft = useDraft(8);
+  const answer = useDraft(2);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,9 +72,9 @@ function Panel() {
             <Box xcss={cardStyle}>
               <Stack space="space.100">
                 <Text weight="semibold">You were asked this. A sentence is enough; it gets saved and credited to you.</Text>
-                <TextArea value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Your answer" />
+                <TextArea key={`answer-${answer.key}`} defaultValue="" onChange={answer.onChange} placeholder="Your answer" />
                 <ButtonGroup>
-                  <Button appearance="primary" isDisabled={busy || answer.trim().length < 2} onClick={() => act("answer", { questionId: latest.id, text: answer }).then(() => setAnswer(""))}>
+                  <Button appearance="primary" isDisabled={busy || !answer.ok} onClick={() => act("answer", { questionId: latest.id, text: answer.get() }).then(answer.reset)}>
                     Send answer
                   </Button>
                   <Button isDisabled={busy} onClick={() => act("notMe", { questionId: latest.id })}>
@@ -98,9 +98,9 @@ function Panel() {
         <Text size="small" color="color.text.subtle">
           I check what your team already wrote first. If nothing settles it, I ask the one colleague most likely to know, and save their answer.
         </Text>
-        <TextArea value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="e.g. Can we promise Okta SSO to this customer by March?" />
+        <TextArea key={`draft-${draft.key}`} defaultValue="" onChange={draft.onChange} placeholder="e.g. Can we promise Okta SSO to this customer by March?" />
         <Inline>
-          <Button appearance={latest ? "default" : "primary"} isDisabled={busy || draft.trim().length < 8} onClick={() => act("ask", { issueKey, text: draft }).then(() => setDraft(""))}>
+          <Button appearance={latest ? "default" : "primary"} isDisabled={busy || !draft.ok} onClick={() => act("ask", { issueKey, text: draft.get() }).then(draft.reset)}>
             Ask
           </Button>
         </Inline>

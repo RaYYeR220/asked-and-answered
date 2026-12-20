@@ -181,3 +181,29 @@ export async function subscribeChanges(onEvent: () => void, minGapMs = 2500): Pr
     return () => undefined;
   }
 }
+
+/**
+ * Text input state that does not re-render on every keystroke. UI Kit renders remotely, so a controlled
+ * TextArea can drop characters while the round trip catches up; we keep the text in a ref and only
+ * re-render when the "long enough" flag flips or the field is reset.
+ */
+export function useDraft(min = 1) {
+  const value = React.useRef("");
+  const [key, setKey] = React.useState(0);
+  const [ok, setOk] = React.useState(false);
+  return {
+    key,
+    ok,
+    get: () => value.current,
+    onChange: (e: unknown) => {
+      value.current = String((e as { target?: { value?: unknown } })?.target?.value ?? "");
+      const next = value.current.trim().length >= min;
+      setOk((prev) => (prev === next ? prev : next));
+    },
+    reset: () => {
+      value.current = "";
+      setOk(false);
+      setKey((k) => k + 1);
+    },
+  };
+}

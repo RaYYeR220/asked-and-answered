@@ -27,7 +27,7 @@ import ForgeReconciler, {
   User,
   xcss,
 } from "@forge/react";
-import { call, cardStyle, StatusLozenge, subscribeChanges } from "./shared";
+import { call, cardStyle, StatusLozenge, subscribeChanges, useDraft } from "./shared";
 
 type Overview = {
   site: string;
@@ -107,8 +107,7 @@ function Kpi({ label, value, hint }: { label: string; value: string | number; hi
 function Home() {
   const [data, setData] = useState<Overview | null>(null);
   const [settings, setSettings] = useState<SettingsData | null>(null);
-  const [draft, setDraft] = useState("");
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const draft = useDraft(8);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "error" | "success"; text: string } | null>(null);
 
@@ -170,9 +169,9 @@ function Home() {
       <Box xcss={cardStyle}>
         <Stack space="space.100">
           <Text weight="semibold">Ask a question</Text>
-          <TextArea value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="e.g. Can we promise Okta SSO with role mapping to an enterprise customer by March?" />
+          <TextArea key={`draft-${draft.key}`} defaultValue="" onChange={draft.onChange} placeholder="e.g. Can we promise Okta SSO with role mapping to an enterprise customer by March?" />
           <Inline space="space.100" alignBlock="center">
-            <Button appearance="primary" isDisabled={busy || draft.trim().length < 8} onClick={() => act("ask", { text: draft }, "Asked. Follow it in the Questions tab.").then(() => setDraft(""))}>
+            <Button appearance="primary" isDisabled={busy || !draft.ok} onClick={() => act("ask", { text: draft.get() }, "Asked. Follow it in the Questions tab.").then(draft.reset)}>
               Ask
             </Button>
             <Text size="small" color="color.text.subtlest">
@@ -259,15 +258,7 @@ function Home() {
                           {w.issueKey ?? "Open work item"}
                         </Link>
                       ) : null}
-                      <TextArea value={answers[w.questionId] ?? ""} onChange={(e) => setAnswers({ ...answers, [w.questionId]: e.target.value })} placeholder="A sentence is enough" />
-                      <ButtonGroup>
-                        <Button appearance="primary" isDisabled={busy || !(answers[w.questionId] ?? "").trim()} onClick={() => act("answer", { questionId: w.questionId, text: answers[w.questionId] }, "Thanks. Saved and credited to you.")}>
-                          Send answer
-                        </Button>
-                        <Button isDisabled={busy} onClick={() => act("notMe", { questionId: w.questionId }, "Passed on to the next colleague.")}>
-                          Not me
-                        </Button>
-                      </ButtonGroup>
+                      <AnswerBox questionId={w.questionId} busy={busy} act={act} />
                     </Stack>
                   </Box>
                 ))}
@@ -323,6 +314,23 @@ function Home() {
         </TabPanel>
       </Tabs>
     </Stack>
+  );
+}
+
+function AnswerBox({ questionId, busy, act }: { questionId: string; busy: boolean; act: (fn: string, p?: Record<string, unknown>, ok?: string) => Promise<unknown> }) {
+  const reply = useDraft(2);
+  return (
+    <>
+      <TextArea key={`reply-${reply.key}`} defaultValue="" onChange={reply.onChange} placeholder="A sentence is enough" />
+      <ButtonGroup>
+        <Button appearance="primary" isDisabled={busy || !reply.ok} onClick={() => act("answer", { questionId, text: reply.get() }, "Thanks. Saved and credited to you.").then(reply.reset)}>
+          Send answer
+        </Button>
+        <Button isDisabled={busy} onClick={() => act("notMe", { questionId }, "Passed on to the next colleague.")}>
+          Not me
+        </Button>
+      </ButtonGroup>
+    </>
   );
 }
 

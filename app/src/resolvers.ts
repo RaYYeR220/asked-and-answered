@@ -393,9 +393,15 @@ resolver.define("loadDemo", async ({ payload, context }) => {
     spaceId = sample.id;
     spaceKey = sample.key;
     for (const p of PAGES) {
-      const page = await A.createPage({ spaceId, title: p.title, storage: p.body });
-      pageIds.push(page.id);
-      await A.addLabels(page.id, ["asked-and-answered-demo"]).catch(() => undefined);
+      try {
+        const page = await A.createPage({ spaceId, title: p.title, storage: p.body });
+        pageIds.push(page.id);
+        await A.addLabels(page.id, ["asked-and-answered-demo"]).catch(() => undefined);
+      } catch {
+        // Loaded before on this site: reuse the existing page instead of failing on the duplicate title.
+        const existing = await A.searchPages(`space = "${A.quoteTerm(spaceKey)}" AND title = "${A.quoteTerm(p.title)}"`, 1).catch(() => []);
+        if (existing[0]) pageIds.push(existing[0].id);
+      }
     }
   } catch {
     // Confluence may be unavailable on this site; the Jira half of the sample still works.
