@@ -59,10 +59,20 @@ export async function asksOf(questionId: string): Promise<AskRow[]> {
   return q<AskRow>("SELECT * FROM asks WHERE question_id = ? ORDER BY asked_at", questionId);
 }
 
+/** Platform logs get an allowlist only: ids, stages, counts and statuses, never names, titles or text. */
+const TRACE_KEYS = ["channel", "issueKey", "answers", "pages", "workItems", "visible", "hidden", "verdict", "method", "rank", "writeUp", "wasAsked", "pageId", "answerId", "source"];
+function traceFields(detail?: Record<string, unknown>): Record<string, unknown> {
+  if (!detail) return {};
+  const out: Record<string, unknown> = {};
+  for (const k of TRACE_KEYS) if (k in detail) out[k] = detail[k];
+  const graph = detail.graph as { used?: number; failed?: number } | undefined;
+  if (graph) out.graph = { used: graph.used ?? 0, failed: graph.failed ?? 0 };
+  if (typeof detail.message === "string") out.status = /HTTP (\d{3})/.exec(detail.message)?.[1] ?? "error";
+  return out;
+}
+
 async function log(questionId: string, kind: string, detail?: Record<string, unknown>): Promise<void> {
-  // Structured, content-free trace for the platform logs (ids, stage, counts, error messages).
-  const safe = detail ? Object.fromEntries(Object.entries(detail).filter(([k]) => !["line", "top", "skipped"].includes(k))) : {};
-  console.log(JSON.stringify({ event: "question", questionId, kind, ...safe }));
+  console.log(JSON.stringify({ event: "question", questionId, kind, ...traceFields(detail) }));
   await run("INSERT INTO events (question_id, kind, detail, at) VALUES (?, ?, ?, ?)", questionId, kind, detail ? JSON.stringify(detail) : null, now());
 }
 
