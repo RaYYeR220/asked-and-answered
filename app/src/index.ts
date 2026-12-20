@@ -7,6 +7,7 @@ import { ensureBridgeConfig, parseInvocation, questionFrom, renderTask, verifySi
 import * as A from "./lib/atlassian";
 import { ensureSchema, run } from "./lib/db";
 import { enqueueRun } from "./lib/queue";
+import { cloudIdOf, type FnContext } from "./lib/context";
 import { type Channel, createQuestion, getQuestion, getQuestionByTask, housekeeping, onComment, runQuestion } from "./lib/pipeline";
 
 export { resolverHandler } from "./resolvers";
@@ -15,9 +16,9 @@ export { findAnswer, whoKnows, askExpert, questionStatus, myPendingAsks, answerQ
 
 // ------------------------------------------------------------------ async pipeline
 
-export async function pipelineConsumer(event: { body: { questionId: string; cloudId?: string | null; graphAs?: string | null } }): Promise<void> {
+export async function pipelineConsumer(event: { body: { questionId: string; cloudId?: string | null; graphAs?: string | null } }, ctx?: FnContext): Promise<void> {
   const { questionId, cloudId, graphAs } = event.body;
-  await runQuestion(questionId, { cloudId: cloudId ?? undefined, graphAs: graphAs ?? undefined });
+  await runQuestion(questionId, { cloudId: cloudId ?? cloudIdOf(ctx), graphAs: graphAs ?? undefined });
 }
 
 // ------------------------------------------------------------------ A2A bridge web trigger
@@ -33,7 +34,7 @@ const header = (req: WebTriggerRequest, name: string): string | undefined => {
   return key ? req.headers[key]?.[0] : undefined;
 };
 
-export async function a2aBridge(req: WebTriggerRequest): Promise<WebTriggerResponse> {
+export async function a2aBridge(req: WebTriggerRequest, ctx?: FnContext): Promise<WebTriggerResponse> {
   const config = await kvs.get<{ url: string; secret: string }>(BRIDGE_KEY);
   if (!config?.secret || !verifySignature(config.secret, header(req, "x-aa-signature"), req.body ?? "")) {
     return reply(401, { error: { code: "UNAUTHORIZED", message: "bad signature" } });
@@ -70,9 +71,9 @@ export async function a2aBridge(req: WebTriggerRequest): Promise<WebTriggerRespo
       issueKey: inv.issueKey,
       taskId,
       contextId: input.message.contextId ?? crypto.randomUUID(),
-      cloudId: input.cloudId,
+      cloudId: input.cloudId ?? cloudIdOf(ctx),
     });
-    await enqueueRun(question.id, input.cloudId, inv.userAccountId);
+    await enqueueRun(question.id, input.cloudId ?? cloudIdOf(ctx), inv.userAccountId);
     return reply(200, { task: await renderTask(question, siteUrl), version: question.version });
   }
 

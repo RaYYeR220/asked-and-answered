@@ -1,5 +1,6 @@
 import React from "react";
 import { Box, Inline, Link, Lozenge, ProgressTracker, Stack, Text, User, xcss } from "@forge/react";
+import { invoke } from "@forge/bridge";
 
 export type Hydrated = {
   id: string;
@@ -146,7 +147,6 @@ export function WhyCard({ q }: { q: Hydrated }) {
 
 export const cardStyle = card;
 
-import { invoke } from "@forge/bridge";
 
 /** Call a resolver and return its body (we never request invocation metadata). */
 export async function call<T = Record<string, unknown>>(fn: string, payload?: Record<string, unknown>): Promise<T> {

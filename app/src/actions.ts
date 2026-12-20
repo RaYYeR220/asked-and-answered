@@ -6,6 +6,7 @@
 import { relativeAge } from "./core/expertise";
 import { keywords } from "./core/text";
 import * as A from "./lib/atlassian";
+import { cloudIdOf, type FnContext } from "./lib/context";
 import { type AnswerRow, type AskRow, num, q, type QuestionRow } from "./lib/db";
 import { askNamedOrBest, captureAnswer, createQuestion, getQuestion, lookup, rankFor } from "./lib/pipeline";
 import { getSettings } from "./lib/settings";
@@ -18,7 +19,6 @@ interface ActionContext {
 }
 
 type Payload = Record<string, unknown> & { context?: ActionContext };
-type FnContext = { principal?: { accountId?: string }; accountId?: string };
 
 function who(ctx: FnContext | undefined): string {
   const id = ctx?.principal?.accountId ?? ctx?.accountId;
@@ -68,7 +68,7 @@ export async function whoKnows(payload: Payload, ctx: FnContext) {
   const me = who(ctx);
   const topic = str(payload.question) || str(payload.topic);
   if (!topic) return { error: "Pass the question or topic." };
-  const { ranking, graph } = await rankFor(topic, me, payload.context?.cloudId);
+  const { ranking, graph } = await rankFor(topic, me, (payload.context?.cloudId ?? cloudIdOf(ctx)));
   const top = ranking.ranked.slice(0, 3);
   const teams = await Promise.all(top.map((c) => teamsOf(c.accountId).then((t) => t.data.map((x) => x.name)).catch(() => [] as string[])));
   return {
@@ -99,8 +99,8 @@ export async function askExpert(payload: Payload, ctx: FnContext) {
     if (!(await A.canSeeKeys(me, [issueKey])).has(issueKey)) return { error: `You can't open ${issueKey}, so I can't ask there.` };
     if (expertId && !(await A.canSeeKeys(expertId, [issueKey])).has(issueKey)) return { error: `That colleague can't open ${issueKey}. Ask without a work item and I'll open a question for them.` };
   }
-  const q0 = await createQuestion({ text: question, asker: me, channel: channelOf(payload), issueKey, cloudId: payload.context?.cloudId });
-  const result = await askNamedOrBest(q0, expertId, payload.context?.cloudId);
+  const q0 = await createQuestion({ text: question, asker: me, channel: channelOf(payload), issueKey, cloudId: (payload.context?.cloudId ?? cloudIdOf(ctx)) });
+  const result = await askNamedOrBest(q0, expertId, (payload.context?.cloudId ?? cloudIdOf(ctx)));
   const asks = await q<AskRow>("SELECT * FROM asks WHERE question_id = ? ORDER BY asked_at DESC LIMIT 1", result.id);
   const site = await A.getSiteUrl().catch(() => "");
   return {
