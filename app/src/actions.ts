@@ -93,9 +93,14 @@ export async function askExpert(payload: Payload, ctx: FnContext) {
   const question = str(payload.question);
   if (!question) return { error: "Pass the question in plain words." };
   const issueKey = issueFromContext(payload);
+  const expertId = str(payload.expertAccountId) || undefined;
+  if (issueKey) {
+    // Only ask on a work item the caller can open, and only someone who can open it too.
+    if (!(await A.canSeeKeys(me, [issueKey])).has(issueKey)) return { error: `You can't open ${issueKey}, so I can't ask there.` };
+    if (expertId && !(await A.canSeeKeys(expertId, [issueKey])).has(issueKey)) return { error: `That colleague can't open ${issueKey}. Ask without a work item and I'll open a question for them.` };
+  }
   const q0 = await createQuestion({ text: question, asker: me, channel: channelOf(payload), issueKey, cloudId: payload.context?.cloudId });
-  const expert = str(payload.expertAccountId) || undefined;
-  const result = await askNamedOrBest(q0, expert, payload.context?.cloudId);
+  const result = await askNamedOrBest(q0, expertId, payload.context?.cloudId);
   const asks = await q<AskRow>("SELECT * FROM asks WHERE question_id = ? ORDER BY asked_at DESC LIMIT 1", result.id);
   const site = await A.getSiteUrl().catch(() => "");
   return {
@@ -163,7 +168,11 @@ export async function answerQuestion(payload: Payload, ctx: FnContext) {
   if (!question) return { error: "No such question." };
   if (question.status !== "asking") return { error: `That question is already ${question.status.replace("_", " ")}.` };
   const pending = await q<AskRow>("SELECT * FROM asks WHERE question_id = ? AND status = 'pending'", id);
+  const wasAsked = pending.some((a) => a.expert === me);
+  if (!wasAsked && !(question.issue_key && (await A.canSeeKeys(me, [question.issue_key])).has(question.issue_key))) {
+    return { error: "You weren't asked this and can't open its work item." };
+  }
   for (const a of pending) await q("UPDATE asks SET status = ?, responded_at = ? WHERE id = ?", a.expert === me ? "answered" : "superseded", Date.now(), a.id);
-  const saved = await captureAnswer(question, { text: answer, by: me, wasAsked: pending.some((a) => a.expert === me) }, await getSettings());
+  const saved = await captureAnswer(question, { text: answer, by: me, wasAsked }, await getSettings());
   return { saved: Boolean(saved), confluencePage: saved?.page_url ?? null, message: "Thanks. The asker has the answer and it's saved, credited to you." };
 }

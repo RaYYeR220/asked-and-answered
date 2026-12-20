@@ -46,10 +46,10 @@ export function tokenize(text: string): string[] {
     .toLowerCase()
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/[`*_>#~|[\](){}"“”‘’]/g, " ")
-    .split(/[^\p{L}\p{N}.+-]+/u);
+    .split(/[^\p{L}\p{N}.+]+/u);
   const out: string[] = [];
   for (let w of raw) {
-    w = w.replace(/^[.+-]+|[.+-]+$/g, "");
+    w = w.replace(/^[.+]+|[.+]+$/g, "");
     if (w.length < 2 || STOPWORDS.has(w)) continue;
     if (/^\d+$/.test(w) && w.length < 2) continue;
     out.push(stem(w));
@@ -65,11 +65,11 @@ export function keywords(text: string, max = 6): string[] {
   const seen = new Set<string>();
   const words = (text || "")
     .toLowerCase()
-    .split(/[^\p{L}\p{N}.+-]+/u)
-    .map((w) => w.replace(/^[.+-]+|[.+-]+$/g, ""))
+    .split(/[^\p{L}\p{N}.+]+/u)
+    .map((w) => w.replace(/^[.+]+|[.+]+$/g, ""))
     .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
   // Prefer rarer-looking words first: longer words and words with digits/symbols.
-  const scored = words.map((w, i) => ({ w, s: w.length + (/\d/.test(w) ? 4 : 0) + (/[.+-]/.test(w) ? 2 : 0) - i * 0.01 }));
+  const scored = words.map((w, i) => ({ w, s: w.length + (/\d/.test(w) ? 4 : 0) + (/[.+]/.test(w) ? 2 : 0) - i * 0.01 }));
   scored.sort((a, b) => b.s - a.s);
   const out: string[] = [];
   for (const { w } of scored) {

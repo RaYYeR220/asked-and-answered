@@ -307,3 +307,34 @@ export function commentText(c: JiraComment): string {
 export function quoteTerm(s: string): string {
   return s.replace(/["\\]/g, " ").trim();
 }
+
+/** Issue ids for keys (as the app), so permission checks can run in one call. */
+export async function idsForKeys(keys: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const uniq = Array.from(new Set(keys.filter((k) => /^[A-Z][A-Z0-9_]+-\d+$/i.test(k))));
+  for (let i = 0; i < uniq.length; i += 50) {
+    const chunk = uniq.slice(i, i + 50);
+    const issues = await searchIssues(`key in (${chunk.map((k) => `"${quoteTerm(k)}"`).join(",")})`, ["summary"], 50).catch(() => []);
+    for (const it of issues) out.set(it.key, it.id);
+  }
+  return out;
+}
+
+/** Can this person open these work items (by key)? Fails closed. */
+export async function canSeeKeys(accountId: string, keys: string[]): Promise<Set<string>> {
+  const ids = await idsForKeys(keys);
+  const allowed = await canSeeIssues(accountId, Array.from(ids.values()));
+  return new Set(Array.from(ids.entries()).filter(([, id]) => allowed.has(id)).map(([k]) => k));
+}
+
+/** Jira site administrators (global ADMINISTER). Fails closed. */
+export async function isSiteAdmin(accountId: string): Promise<boolean> {
+  const res = await api.asApp().requestJira(route`/rest/api/3/permissions/check`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ accountId, globalPermissions: ["ADMINISTER"] }),
+  });
+  if (!res.ok) return false;
+  const data = (await res.json()) as { globalPermissions?: string[] };
+  return (data.globalPermissions ?? []).includes("ADMINISTER");
+}

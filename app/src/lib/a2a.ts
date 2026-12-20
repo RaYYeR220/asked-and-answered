@@ -86,8 +86,12 @@ export function parseInvocation(message: A2AMessage): Invocation {
 /** The question a person meant, depending on how they reached the agent. */
 export function questionFrom(inv: Invocation): string {
   if (inv.invocationType === "ISSUE_COMMENT_MENTION" && inv.commentBody) {
-    // Drop the leading @Agent mention(s); keep the rest of the comment.
-    return inv.commentBody.replace(/^(\s*@[^\s,:]+(\s+[^\s,:@]+)?[,:]?\s*)+/u, "").trim() || inv.commentBody.trim();
+    // Drop the @mention of this agent (its display name has spaces and an ampersand); keep the rest.
+    const stripped = inv.commentBody
+      .replace(/@\s*Asked\s*(&|and)\s*Answered[\s,:.-]*/giu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return stripped || inv.commentBody.trim();
   }
   if (inv.invocationType && inv.summary) {
     return [inv.summary, inv.description].filter(Boolean).join("\n\n").trim();

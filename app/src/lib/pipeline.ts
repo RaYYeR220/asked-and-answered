@@ -139,7 +139,7 @@ async function searchWritten(question: Searchable, _settings?: Settings): Promis
   const found: Found = { candidates: [], issues: [], pages: [], answers: [] };
 
   // 1. Answers colleagues already gave (our own store, BM25 over the question text).
-  const answers = await q<AnswerRow>("SELECT * FROM answers ORDER BY created_at DESC LIMIT 500");
+  const answers = await q<AnswerRow>("SELECT * FROM answers WHERE origin = 'person' ORDER BY created_at DESC LIMIT 500");
   if (answers.length) {
     const idx = new Bm25Index();
     for (const a of answers) idx.add(a.id, `${a.question_text} ${a.question_text} ${a.answer_text}`);
@@ -215,9 +215,15 @@ async function visibleTo(asker: string, found: Found, siteUrl: string): Promise<
     } else if (c.kind === "page") {
       if (await A.canSeePage(asker, c.id.slice("page:".length)).catch(() => false)) out.push(c);
     } else {
-      // Captured answers: readable if the backing page is readable (or there is none).
+      // Captured answers carry the ACL of their Confluence page, else of the question's work item. Unknown → hidden.
       const a = found.answers.find((x) => `answer:${x.id}` === c.id);
-      if (!a?.page_id || (await A.canSeePage(asker, a.page_id).catch(() => false))) out.push(c);
+      if (!a) continue;
+      if (a.page_id) {
+        if (await A.canSeePage(asker, a.page_id).catch(() => false)) out.push(c);
+      } else if (a.question_id) {
+        const home = await getQuestion(a.question_id);
+        if (home?.issue_key && (await A.canSeeKeys(asker, [home.issue_key]).catch(() => new Set<string>())).has(home.issue_key)) out.push(c);
+      }
     }
   }
   return out;
@@ -831,7 +837,9 @@ export async function onFollowUp(input: { issueKey: string; authorId: string; bo
 export async function notMe(questionId: string, by: string, suggested?: string): Promise<QuestionRow | undefined> {
   const question = await getQuestion(questionId);
   if (!question || question.status !== "asking") return question;
-  for (const a of (await asksOf(question.id)).filter((x) => x.status === "pending" && x.expert === by)) {
+  const mine = (await asksOf(question.id)).filter((x) => x.status === "pending" && x.expert === by);
+  if (mine.length === 0) return question; // only the person asked can pass it on
+  for (const a of mine) {
     await run("UPDATE asks SET status = 'redirected', responded_at = ? WHERE id = ?", now(), a.id);
   }
   await log(question.id, "redirected", { by, to: suggested ?? null });

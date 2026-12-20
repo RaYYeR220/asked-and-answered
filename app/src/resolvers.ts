@@ -19,6 +19,20 @@ const me = (ctx: Ctx) => {
   if (!ctx.accountId) throw new Error("Sign in to use Asked & Answered.");
   return ctx.accountId;
 };
+async function requireAdmin(ctx: Ctx): Promise<string> {
+  const id = me(ctx);
+  if (!(await A.isSiteAdmin(id))) throw new Error("Only site admins can change Asked & Answered settings or sample data.");
+  return id;
+}
+
+/** Can this person see the question: they asked it, were asked it, or can open its work item. */
+async function canView(question: QuestionRow, viewer: string): Promise<boolean> {
+  if (question.asker === viewer) return true;
+  if ((await asksOf(question.id)).some((a) => a.expert === viewer)) return true;
+  if (!question.issue_key) return false;
+  return (await A.canSeeKeys(viewer, [question.issue_key]).catch(() => new Set<string>())).has(question.issue_key);
+}
+
 const iso = (ms: number | null | undefined) => (ms ? new Date(num(ms)).toISOString() : null);
 
 async function hydrate(question: QuestionRow) {
@@ -74,8 +88,10 @@ function safe(s: string | null | undefined): any {
 
 // ------------------------------------------------------------------ issue panel
 
-resolver.define("panel", async ({ payload, context }) => {
-  const issueKey = String(payload.issueKey ?? (context as Ctx).extension?.issue?.key ?? "");
+resolver.define("panel", async ({ context }) => {
+  const viewer = me(context as Ctx);
+  const issueKey = String((context as Ctx).extension?.issue?.key ?? "");
+  if (!issueKey || !(await A.canSeeKeys(viewer, [issueKey])).has(issueKey)) return { me: viewer, issueKey, questions: [] };
   const rows = await q<QuestionRow>("SELECT * FROM questions WHERE issue_key = ? OR context_key = ? ORDER BY created_at DESC LIMIT 5", issueKey, issueKey);
   return { me: (context as Ctx).accountId, issueKey, questions: await Promise.all(rows.map(hydrate)) };
 });
@@ -84,7 +100,8 @@ resolver.define("ask", async ({ payload, context }) => {
   const ctx = context as Ctx;
   const text = String(payload.text ?? "").trim();
   if (text.length < 8) return { error: "Write the question in a sentence." };
-  const issueKey = payload.issueKey ? String(payload.issueKey) : undefined;
+  // From the issue panel the work item comes from the product context; from the global page there is none.
+  const issueKey = ctx.extension?.issue?.key ? String(ctx.extension.issue.key) : undefined;
   const question = await createQuestion({ text, asker: me(ctx), channel: "panel", issueKey, cloudId: ctx.cloudId });
   await enqueueRun(question.id, ctx.cloudId, me(ctx));
   return { id: question.id };
@@ -96,13 +113,17 @@ resolver.define("answer", async ({ payload, context }) => {
   const textValue = String(payload.text ?? "").trim();
   if (!question || question.status !== "asking" || !textValue) return { error: "This question is not waiting for an answer." };
   const pending = (await asksOf(question.id)).filter((a) => a.status === "pending");
+  // The person asked can always answer; anyone else needs to be able to open the work item (as they would to comment).
+  if (!pending.some((a) => a.expert === by) && !(await canView(question, by))) return { error: "You can't answer a question on a work item you can't open." };
   for (const a of pending) await run("UPDATE asks SET status = ?, responded_at = ? WHERE id = ?", a.expert === by ? "answered" : "superseded", Date.now(), a.id);
   const saved = await captureAnswer(question, { text: textValue, by, wasAsked: pending.some((a) => a.expert === by) }, await getSettings());
   return { ok: Boolean(saved), pageUrl: saved?.page_url ?? null };
 });
 
 resolver.define("escalate", async ({ payload, context }) => {
-  const q2 = await escalateToPerson(String(payload.questionId), (context as Ctx).cloudId);
+  const question = await getQuestion(String(payload.questionId));
+  if (!question || question.asker !== me(context as Ctx)) return { error: "Only the person who asked can escalate." };
+  const q2 = await escalateToPerson(question.id, (context as Ctx).cloudId);
   return { status: q2?.status };
 });
 
@@ -135,14 +156,29 @@ resolver.define("overview", async ({ context }) => {
       : Promise.resolve([]),
     q<{ ms: number }>("SELECT resolved_at - created_at AS ms FROM questions WHERE status = 'answered_person' AND resolved_at IS NOT NULL ORDER BY ms LIMIT 500"),
   ]);
+  // Show question texts and answers only where the viewer asked, was asked, or can open the work item.
+  const viewerId = viewer ?? "";
+  const keys = [...recent.map((r) => r.issue_key), ...answers.map((a) => a.question_id)].filter(Boolean) as string[];
+  const answerHome = new Map<string, string | null>();
+  for (const a of answers) if (a.question_id) answerHome.set(a.id, (await getQuestion(a.question_id))?.issue_key ?? null);
+  const visibleKeys = viewerId
+    ? await A.canSeeKeys(viewerId, [...recent.map((r) => r.issue_key ?? ""), ...Array.from(answerHome.values()).map((k) => k ?? "")].filter(Boolean)).catch(() => new Set<string>())
+    : new Set<string>();
+  void keys;
+  const askedOf = viewerId ? new Set((await q<{ question_id: string }>("SELECT question_id FROM asks WHERE expert = ?", viewerId)).map((r) => r.question_id)) : new Set<string>();
+  const recentVisible = recent.filter((r) => r.asker === viewerId || askedOf.has(r.id) || (r.issue_key && visibleKeys.has(r.issue_key)));
+  const answersVisible = answers.filter((a) => {
+    const home = answerHome.get(a.id);
+    return a.answered_by === viewerId || (home && visibleKeys.has(home));
+  });
   const by = Object.fromEntries(counts.map((c) => [c.status, num(c.n)]));
-  const reuseTotal = answers.reduce((s, a) => s + num(a.reuse_count), 0) + (by.answered_reuse ?? 0) * 0;
+  const reuseTotal = answersVisible.reduce((s, a) => s + num(a.reuse_count), 0) + (by.answered_reuse ?? 0) * 0;
   const latencies = lat.map((r) => num(r.ms)).filter((x) => x > 0);
   const median = latencies.length ? latencies[Math.floor(latencies.length / 2)] : null;
 
   // Topics people keep asking humans about: frequent terms in person-answered questions.
   const freq = new Map<string, { n: number; example: string }>();
-  for (const a of answers) {
+  for (const a of answersVisible) {
     for (const t of new Set(tokenize(a.question_text))) {
       if (t.length < 4) continue;
       const cur = freq.get(t) ?? { n: 0, example: a.question_text };
@@ -173,7 +209,7 @@ resolver.define("overview", async ({ context }) => {
       waitAvoidedMs: median ? median * (by.answered_reuse ?? 0) : null,
       reuseOfCaptured: reuseTotal,
     },
-    recent: recent.map((r) => ({
+    recent: recentVisible.map((r) => ({
       id: r.id,
       text: r.text,
       status: r.status,
@@ -183,7 +219,7 @@ resolver.define("overview", async ({ context }) => {
       when: relativeAge(new Date(num(r.created_at)).toISOString(), now),
       isDemo: num(r.is_demo) === 1,
     })),
-    answers: answers.map((a) => ({
+    answers: answersVisible.map((a) => ({
       id: a.id,
       question: a.question_text,
       answer: a.answer_text,
@@ -206,24 +242,27 @@ resolver.define("overview", async ({ context }) => {
   };
 });
 
-resolver.define("question", async ({ payload }) => {
+resolver.define("question", async ({ payload, context }) => {
   const question = await getQuestion(String(payload.id));
-  return question ? hydrate(question) : null;
+  if (!question || !(await canView(question, me(context as Ctx)))) return null;
+  return hydrate(question);
 });
 
 // ------------------------------------------------------------------ settings
 
-resolver.define("settings", async () => {
+resolver.define("settings", async ({ context }) => {
+  const isAdmin = await A.isSiteAdmin(me(context as Ctx)).catch(() => false);
   const [settings, projects, spaces, demo] = await Promise.all([
     getSettings(),
     A.listProjects().catch(() => []),
     A.listSpaces().catch(() => []),
     kvs.get<DemoState>("demo"),
   ]);
-  return { settings, projects, spaces, demo: demo ?? null };
+  return { settings, projects, spaces, demo: demo ?? null, isAdmin };
 });
 
-resolver.define("saveSettings", async ({ payload }) => {
+resolver.define("saveSettings", async ({ payload, context }) => {
+  await requireAdmin(context as Ctx);
   const patch = payload as Record<string, unknown>;
   return saveSettings({
     questionsProjectKey: typeof patch.questionsProjectKey === "string" ? patch.questionsProjectKey : undefined,
@@ -308,7 +347,7 @@ const PAGES = [
 ];
 
 resolver.define("loadDemo", async ({ payload, context }) => {
-  const viewer = me(context as Ctx);
+  const viewer = await requireAdmin(context as Ctx);
   const existing = await kvs.get<DemoState>("demo");
   if (existing) return { error: "Sample data is already loaded. Remove it first." };
   const settings = await getSettings();
@@ -377,16 +416,12 @@ resolver.define("loadDemo", async ({ payload, context }) => {
   return state;
 });
 
-resolver.define("removeDemo", async () => {
+resolver.define("removeDemo", async ({ context }) => {
+  await requireAdmin(context as Ctx);
   const state = await kvs.get<DemoState>("demo");
+  // Delete only what this app recorded creating: the sample work items and question work items it opened while the sample was loaded.
   const keys = new Set(state?.issueKeys ?? []);
-  // Question work items created while trying the sample are labelled too.
-  try {
-    const labelled = await A.searchIssues('labels = "asked-and-answered-demo"', ["summary"], 100);
-    labelled.forEach((i) => keys.add(i.key));
-  } catch {
-    /* ignore */
-  }
+  for (const r of await q<{ issue_key: string | null }>("SELECT issue_key FROM questions WHERE is_demo = 1 AND created_issue = 1")) if (r.issue_key) keys.add(r.issue_key);
   for (const key of keys) await api.asApp().requestJira(route`/rest/api/3/issue/${key}`, { method: "DELETE" }).catch(() => undefined);
   for (const id of state?.pageIds ?? []) await A.deletePage(id).catch(() => undefined);
   const demoAnswers = await q<AnswerRow>("SELECT * FROM answers WHERE is_demo = 1");
