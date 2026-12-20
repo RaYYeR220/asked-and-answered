@@ -140,7 +140,12 @@ function toRpcError(error: unknown, taskId: string | undefined): RpcError {
 }
 
 function failureFields(error: unknown): LogFields {
-  if (error instanceof BridgeCallError) return { failure: error.code, upstreamStatus: error.status };
+  if (error instanceof BridgeCallError)
+    return {
+      failure: error.code,
+      upstreamStatus: error.status,
+      ...(error.code === "INVALID_AGENT_RESPONSE" && error.upstreamMessage ? { detail: error.upstreamMessage.slice(0, 200) } : {}),
+    };
   if (error instanceof BridgeConfigError) return { failure: `config_${error.kind}`, upstreamStatus: error.status };
   if (error instanceof RpcError) return { failure: `rpc_${error.code}` };
   return { failure: error instanceof Error ? error.name : "unknown" };

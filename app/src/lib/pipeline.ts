@@ -60,6 +60,9 @@ export async function asksOf(questionId: string): Promise<AskRow[]> {
 }
 
 async function log(questionId: string, kind: string, detail?: Record<string, unknown>): Promise<void> {
+  // Structured, content-free trace for the platform logs (ids, stage, counts, error messages).
+  const safe = detail ? Object.fromEntries(Object.entries(detail).filter(([k]) => !["line", "top", "skipped"].includes(k))) : {};
+  console.log(JSON.stringify({ event: "question", questionId, kind, ...safe }));
   await run("INSERT INTO events (question_id, kind, detail, at) VALUES (?, ?, ?, ?)", questionId, kind, detail ? JSON.stringify(detail) : null, now());
 }
 
@@ -132,7 +135,7 @@ interface Found {
   answers: AnswerRow[];
 }
 
-type Searchable = Pick<QuestionRow, "text" | "issue_key"> & { id?: string };
+type Searchable = Pick<QuestionRow, "text" | "issue_key"> & { id?: string; asker?: string };
 
 async function searchWritten(question: Searchable, _settings?: Settings): Promise<Found> {
   const words = keywords(question.text, 6);
@@ -164,7 +167,8 @@ async function searchWritten(question: Searchable, _settings?: Settings): Promis
   // 2. Confluence pages (CQL full-text, relevance-ordered).
   const cqlTerms = words.map((w) => `text ~ "${A.quoteTerm(w)}"`).join(" OR ");
   try {
-    found.pages = await A.searchPages(`(${cqlTerms}) AND type in (page, blogpost)`, 12);
+    // Searches run as the person asking, so results are exactly what they could open themselves.
+    found.pages = await A.searchPages(`(${cqlTerms}) AND type in (page, blogpost)`, 12, question.asker);
   } catch (e) {
     if (question.id) await log(question.id, "source_error", { source: "confluence", message: (e as Error).message.slice(0, 200) });
   }
@@ -178,6 +182,7 @@ async function searchWritten(question: Searchable, _settings?: Settings): Promis
       `(${jqlTerms})${exclude} AND (labels is EMPTY OR labels not in ("asked-and-answered")) ORDER BY updated DESC`,
       ["summary", "description", "assignee", "reporter", "creator", "status", "resolution", "resolutiondate", "created", "updated", "project", "comment"],
       40,
+      question.asker,
     );
   } catch (e) {
     if (question.id) await log(question.id, "source_error", { source: "jira", message: (e as Error).message.slice(0, 200) });
@@ -206,15 +211,13 @@ async function searchWritten(question: Searchable, _settings?: Settings): Promis
 
 /** Drop everything the asker could not open themselves. Fails closed. */
 async function visibleTo(asker: string, found: Found, siteUrl: string): Promise<Candidate[]> {
-  const issueIds = new Map(found.issues.map((i) => [i.key, i.id] as const));
-  const allowedIssues = await A.canSeeIssues(asker, Array.from(issueIds.values())).catch(() => new Set<string>());
   const out: Candidate[] = [];
   for (const c of found.candidates) {
     if (c.kind === "work-item") {
-      const key = c.id.slice("issue:".length);
-      if (allowedIssues.has(issueIds.get(key) ?? "")) out.push({ ...c, url: `${siteUrl}/browse/${key}` });
+      // Found by a search run as the asker: visible by construction.
+      out.push({ ...c, url: `${siteUrl}/browse/${c.id.slice("issue:".length)}` });
     } else if (c.kind === "page") {
-      if (await A.canSeePage(asker, c.id.slice("page:".length)).catch(() => false)) out.push(c);
+      out.push(c);
     } else {
       // Captured answers carry the ACL of their Confluence page, else of the question's work item. Unknown → hidden.
       const a = found.answers.find((x) => `answer:${x.id}` === c.id);
@@ -223,7 +226,7 @@ async function visibleTo(asker: string, found: Found, siteUrl: string): Promise<
         if (await A.canSeePage(asker, a.page_id).catch(() => false)) out.push(c);
       } else if (a.question_id) {
         const home = await getQuestion(a.question_id);
-        if (home?.issue_key && (await A.canSeeKeys(asker, [home.issue_key]).catch(() => new Set<string>())).has(home.issue_key)) out.push(c);
+        if (home?.issue_key && (await A.canOpenIssue(asker, home.issue_key))) out.push(c);
       }
     }
   }
@@ -318,9 +321,10 @@ async function rank(question: Searchable & { asker: string }, found: Found, sett
   const { evidence, graph } = await buildEvidence(question, found, cloudId, asUserId, budget);
   const people = Array.from(new Set(evidence.flatMap((e) => e.touches.map((t) => t.accountId))));
   const users = await A.getUsers(people).catch(() => new Map<string, A.JiraUser>());
+  // Only skip people we positively know are deactivated or not human (apps, customers). Unknown is not inactive.
   const inactive = people.filter((p) => {
     const u = users.get(p);
-    return !u || u.active === false || (u.accountType && u.accountType !== "atlassian");
+    return Boolean(u && (u.active === false || (u.accountType && u.accountType !== "atlassian")));
   });
   const weekAgo = now() - 7 * 86_400_000;
   const loadRows = await q<{ expert: string; n: number }>(
@@ -368,9 +372,11 @@ export async function runQuestion(id: string, opts: RunOptions = {}): Promise<Qu
       hidden: found.candidates.length - visible.length,
     });
 
+    let partialIds: string[] = [];
     if (visible.length) {
       await progress(id, `Reading the ${Math.min(visible.length, 8)} most relevant sources…`, "judging");
       const verdict = await judge(question.text, visible, settings.useLlm);
+      if (verdict.verdict === "partial") partialIds = verdict.sourceIds;
       await log(id, "judged", { verdict: verdict.verdict, method: verdict.method, sources: verdict.sourceIds, note: verdict.note });
       if (verdict.verdict === "answered" && verdict.answer && verdict.sourceIds.length) {
         return await answerFromWritten(question, verdict.answer, verdict.sourceIds, visible, verdict.quote);
@@ -385,7 +391,9 @@ export async function runQuestion(id: string, opts: RunOptions = {}): Promise<Qu
       top: ranking.ranked.slice(0, 5).map((c) => ({ accountId: c.accountId, name: c.displayName, score: round(c.score), reasons: c.reasons.slice(0, 3), load: c.load })),
       skipped: ranking.skipped.slice(0, 5).map((c) => ({ accountId: c.accountId, name: c.displayName, why: c.skipped })),
     });
-    const related = visible.slice(0, 3);
+    // "Already checked" shows what the reader judged related, else only strong lexical matches, so the expert sees signal, not noise.
+    const best = Math.max(0, ...visible.map((c) => c.bm25 ?? 0));
+    const related = (partialIds.length ? visible.filter((c) => partialIds.includes(c.id)) : visible.filter((c) => (c.bm25 ?? 0) >= best * 0.5)).slice(0, 3);
     if (ranking.ranked.length === 0) {
       await setState(id, "unanswered", "Nobody in the work or documents I can see has touched this topic, so I could not pick someone to ask.");
       return (await getQuestion(id)) as QuestionRow;
@@ -500,7 +508,7 @@ async function askExpert(question: QuestionRow, candidates: Expert[], rankPos: n
   const reachable: Expert[] = [];
   const unreachable: string[] = [];
   for (const c of candidates.slice(0, 8)) {
-    if ((await A.canSeeKeys(c.accountId, [issueKey]).catch(() => new Set<string>())).has(issueKey)) reachable.push(c);
+    if (await A.canOpenIssue(c.accountId, issueKey)) reachable.push(c);
     else unreachable.push(c.displayName ?? c.accountId);
     if (reachable.length >= 3) break;
   }
@@ -613,7 +621,7 @@ export async function captureAnswer(question: QuestionRow, reply: { text: string
   try {
     const spaceId = settings.answersSpaceId ?? (await ensureAnswersSpace());
     if (spaceId) {
-      page = await A.createPage({ spaceId, title: uniqueTitle(w.title), storage: answerPageStorage(w, byName, askerName, reply.text, issueUrl, question.issue_key, t, settings) });
+      page = await createPageWithFreeTitle(spaceId, w.title, answerPageStorage(w, byName, askerName, reply.text, issueUrl, question.issue_key, t, settings));
       await A.addLabels(page.id, ["asked-and-answered", ...(question.is_demo ? ["asked-and-answered-demo"] : [])]).catch(() => undefined);
     }
   } catch (e) {
@@ -644,7 +652,9 @@ export async function captureAnswer(question: QuestionRow, reply: { text: string
     await A.addComment(
       question.issue_key,
       doc(
-        para(text("Thanks "), mention(reply.by, byName), text("! "), mention(question.asker, askerName), text(", here's your answer:")),
+        reply.by === question.asker
+          ? para(text("Got it, "), mention(reply.by, byName), text(". Here's the answer as saved:"))
+          : para(text("Thanks "), mention(reply.by, byName), text("! "), mention(question.asker, askerName), text(", here's your answer:")),
         quote(...paragraphs(w.answer)),
         page
           ? para(text("Saved to Confluence as "), link(w.title, page.url), text(`, credited to ${byName}. Anyone who asks this again gets it straight away.`))
@@ -656,12 +666,21 @@ export async function captureAnswer(question: QuestionRow, reply: { text: string
   return getAnswer(answerId);
 }
 
-let titleSalt = 0;
-function uniqueTitle(t: string): string {
-  // Confluence titles are unique per space; a short suffix keeps repeated questions apart.
-  titleSalt = (titleSalt + 1) % 1000;
+/** Confluence titles are unique per space: use the clean question, and only disambiguate on a clash. */
+async function createPageWithFreeTitle(spaceId: string, title: string, storage: string): Promise<{ id: string; url: string }> {
+  const clean = title.replace(/[\r\n]+/g, " ").trim().slice(0, 180);
   const stamp = new Date().toISOString().slice(0, 10);
-  return `${t.replace(/[\r\n]+/g, " ").slice(0, 160)} (${stamp}${titleSalt ? `·${titleSalt}` : ""})`;
+  const candidates = [clean, `${clean} (${stamp})`, `${clean} (${stamp}, ${Date.now() % 10000})`];
+  let last: unknown;
+  for (const candidate of candidates) {
+    try {
+      return await A.createPage({ spaceId, title: candidate, storage });
+    } catch (e) {
+      last = e;
+      if (!(e instanceof A.HttpError) || e.status !== 400 || !/title/i.test(e.body)) throw e;
+    }
+  }
+  throw last;
 }
 
 function answerPageStorage(w: { title: string; answer: string }, byName: string, askerName: string, raw: string, issueUrl: string, issueKey: string | null, t: number, settings: Settings): string {
@@ -747,7 +766,7 @@ export interface LookupResult {
 /** What's written about a question, filtered to what this person can open. No LLM: the caller reads. */
 export async function lookup(text: string, asker: string): Promise<LookupResult> {
   const siteUrl = await A.getSiteUrl().catch(() => "");
-  const found = await searchWritten({ text, issue_key: null });
+  const found = await searchWritten({ text, issue_key: null, asker });
   const visible = await visibleTo(asker, found, siteUrl);
   return {
     answers: visible.filter((c) => c.kind === "answer"),
@@ -759,7 +778,7 @@ export async function lookup(text: string, asker: string): Promise<LookupResult>
 /** Ranked people for a topic, excluding the person asking. */
 export async function rankFor(text: string, asker: string, cloudId?: string) {
   const settings = await getSettings();
-  const found = await searchWritten({ text, issue_key: null });
+  const found = await searchWritten({ text, issue_key: null, asker });
   const { ranking, graph } = await rank({ text, issue_key: null, asker }, found, settings, cloudId, asker, [], GRAPH_BUDGET.interactive);
   return { ranking, graph };
 }

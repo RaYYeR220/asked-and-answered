@@ -20,6 +20,10 @@ async function json<T>(res: { ok: boolean; status: number; text: () => Promise<s
   return (await res.json()) as T;
 }
 
+/** Reads as a person (their own permissions) or, when no person is given, as the app. */
+export type As = string | undefined;
+const reader = (as: As) => (as ? api.asUser(as) : api.asApp());
+
 // ---------------------------------------------------------------- Jira
 
 export interface JiraUser {
@@ -60,8 +64,8 @@ export async function getSiteUrl(): Promise<string> {
   return info.baseUrl.replace(/\/$/, "");
 }
 
-export async function searchIssues(jql: string, fields: string[], maxResults = 25): Promise<JiraIssue[]> {
-  const res = await api.asApp().requestJira(route`/rest/api/3/search/jql`, {
+export async function searchIssues(jql: string, fields: string[], maxResults = 25, as?: As): Promise<JiraIssue[]> {
+  const res = await reader(as).requestJira(route`/rest/api/3/search/jql`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ jql, fields, maxResults }),
@@ -140,7 +144,10 @@ export async function getUsers(accountIds: string[]): Promise<Map<string, JiraUs
     const params = new URLSearchParams({ maxResults: "50" });
     for (const id of chunk) params.append("accountId", id);
     const res = await api.asApp().requestJira(route`/rest/api/3/user/bulk?${params}`);
-    if (!res.ok) continue;
+    if (!res.ok) {
+      console.warn(JSON.stringify({ event: "users_lookup_failed", status: res.status }));
+      continue;
+    }
     const data = (await res.json()) as { values?: JiraUser[] };
     for (const u of data.values ?? []) out.set(u.accountId, u);
   }
@@ -155,20 +162,17 @@ export async function listProjects(): Promise<Array<{ key: string; name: string;
   return data.values ?? [];
 }
 
-/** Which of these issues can this person open? (Jira bulk permission check.) */
+/** Which of these issues (by id) can this person open? Asks Jira as that person; fails closed. */
 export async function canSeeIssues(accountId: string, issueIds: string[]): Promise<Set<string>> {
-  if (issueIds.length === 0) return new Set();
-  const res = await api.asApp().requestJira(route`/rest/api/3/permissions/check`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      accountId,
-      projectPermissions: [{ issues: issueIds.map((x) => Number(x)), permissions: ["BROWSE_PROJECTS"] }],
-    }),
-  });
-  if (!res.ok) return new Set(); // fail closed: show nothing we cannot vouch for
-  const data = (await res.json()) as { projectPermissions?: Array<{ issues?: number[] }> };
-  return new Set((data.projectPermissions?.[0]?.issues ?? []).map(String));
+  const ids = issueIds.filter((x) => /^\d+$/.test(x));
+  if (ids.length === 0) return new Set();
+  try {
+    const visible = await searchIssues(`id in (${ids.join(",")})`, ["summary"], ids.length, accountId);
+    return new Set(visible.map((i) => i.id));
+  } catch (e) {
+    console.warn(JSON.stringify({ event: "access_check_failed", kind: "jira", message: (e as Error).message.slice(0, 160) }));
+    return new Set();
+  }
 }
 
 // ---------------------------------------------------------------- Confluence
@@ -200,13 +204,13 @@ type CqlResult = {
   lastModified?: string;
 };
 
-export async function searchPages(cql: string, limit = 10): Promise<PageHit[]> {
+export async function searchPages(cql: string, limit = 10, as?: As): Promise<PageHit[]> {
   const params = new URLSearchParams({
     cql,
     limit: String(limit),
     expand: "content.history,content.history.lastUpdated,content.space",
   });
-  const res = await api.asApp().requestConfluence(route`/wiki/rest/api/search?${params}`);
+  const res = await reader(as).requestConfluence(route`/wiki/rest/api/search?${params}`);
   const data = await json<{ results?: CqlResult[]; _links?: { base?: string } }>(res, "cql search");
   const base = data._links?.base ?? "";
   return (data.results ?? [])
@@ -287,16 +291,15 @@ export async function deletePage(pageId: string): Promise<void> {
   await api.asApp().requestConfluence(route`/wiki/api/v2/pages/${pageId}`, { method: "DELETE" });
 }
 
-/** Can this person read this page? (Confluence content permission check.) */
+/** Can this person read this page? Asks Confluence as that person; fails closed. */
 export async function canSeePage(accountId: string, pageId: string): Promise<boolean> {
-  const res = await api.asApp().requestConfluence(route`/wiki/rest/api/content/${pageId}/permission/check`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ subject: { type: "user", identifier: accountId }, operation: "read" }),
-  });
-  if (!res.ok) return false;
-  const data = (await res.json()) as { hasPermission?: boolean };
-  return data.hasPermission === true;
+  try {
+    const res = await api.asUser(accountId).requestConfluence(route`/wiki/api/v2/pages/${pageId}`);
+    return res.ok;
+  } catch (e) {
+    console.warn(JSON.stringify({ event: "access_check_failed", kind: "confluence", message: (e as Error).message.slice(0, 160) }));
+    return false;
+  }
 }
 
 export function commentText(c: JiraComment): string {
@@ -320,11 +323,17 @@ export async function idsForKeys(keys: string[]): Promise<Map<string, string>> {
   return out;
 }
 
-/** Can this person open these work items (by key)? Fails closed. */
+/** Can this person open these work items (by key)? Asks Jira as that person; fails closed. */
 export async function canSeeKeys(accountId: string, keys: string[]): Promise<Set<string>> {
-  const ids = await idsForKeys(keys);
-  const allowed = await canSeeIssues(accountId, Array.from(ids.values()));
-  return new Set(Array.from(ids.entries()).filter(([, id]) => allowed.has(id)).map(([k]) => k));
+  const uniq = Array.from(new Set(keys.filter((k) => /^[A-Z][A-Z0-9_]+-\d+$/i.test(k))));
+  if (uniq.length === 0) return new Set();
+  try {
+    const visible = await searchIssues(`key in (${uniq.map((k) => `"${quoteTerm(k)}"`).join(",")})`, ["summary"], uniq.length, accountId);
+    return new Set(visible.map((i) => i.key));
+  } catch (e) {
+    console.warn(JSON.stringify({ event: "access_check_failed", kind: "jira", message: (e as Error).message.slice(0, 160) }));
+    return new Set();
+  }
 }
 
 /** Jira site administrators (global ADMINISTER). Fails closed. Uses the caller's own permissions when there is a user context. */
@@ -341,15 +350,32 @@ export async function isSiteAdmin(accountId: string, asCaller = true): Promise<b
       console.warn(`isSiteAdmin: mypermissions failed: ${(e as Error).message}`);
     }
   }
-  const res = await api.asApp().requestJira(route`/rest/api/3/permissions/check`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ accountId, globalPermissions: ["ADMINISTER"] }),
-  });
-  if (!res.ok) {
-    console.warn(`isSiteAdmin: permissions/check HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  try {
+    const res = await api.asUser(accountId).requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
+    if (!res.ok) return false;
+    const data = (await res.json()) as { permissions?: { ADMINISTER?: { havePermission?: boolean } } };
+    return data.permissions?.ADMINISTER?.havePermission === true;
+  } catch {
     return false;
   }
-  const data = (await res.json()) as { globalPermissions?: string[] };
-  return (data.globalPermissions ?? []).includes("ADMINISTER");
+}
+
+/**
+ * Can this colleague open this work item? Jira's "users with browse permission" search, as the app:
+ * works for people who have never used the app (no impersonation consent needed). Fails closed.
+ */
+export async function canOpenIssue(accountId: string, issueKey: string): Promise<boolean> {
+  try {
+    const params = new URLSearchParams({ issueKey, accountId, maxResults: "1" });
+    const res = await api.asApp().requestJira(route`/rest/api/3/user/viewissue/search?${params}`);
+    if (!res.ok) {
+      console.warn(JSON.stringify({ event: "access_check_failed", kind: "viewissue", status: res.status }));
+      return false;
+    }
+    const users = (await res.json()) as JiraUser[];
+    return users.some((u) => u.accountId === accountId);
+  } catch (e) {
+    console.warn(JSON.stringify({ event: "access_check_failed", kind: "viewissue", message: (e as Error).message.slice(0, 160) }));
+    return false;
+  }
 }

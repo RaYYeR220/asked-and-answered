@@ -97,7 +97,7 @@ export async function askExpert(payload: Payload, ctx: FnContext) {
   if (issueKey) {
     // Only ask on a work item the caller can open, and only someone who can open it too.
     if (!(await A.canSeeKeys(me, [issueKey])).has(issueKey)) return { error: `You can't open ${issueKey}, so I can't ask there.` };
-    if (expertId && !(await A.canSeeKeys(expertId, [issueKey])).has(issueKey)) return { error: `That colleague can't open ${issueKey}. Ask without a work item and I'll open a question for them.` };
+    if (expertId && !(await A.canOpenIssue(expertId, issueKey))) return { error: `That colleague can't open ${issueKey}. Ask without a work item and I'll open a question for them.` };
   }
   const q0 = await createQuestion({ text: question, asker: me, channel: channelOf(payload), issueKey, cloudId: (payload.context?.cloudId ?? cloudIdOf(ctx)) });
   const result = await askNamedOrBest(q0, expertId, payload.context?.cloudId ?? cloudIdOf(ctx), str(payload.why) || undefined);

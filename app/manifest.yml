@@ -24,7 +24,7 @@ modules:
   # ---------------------------------------------------------------- agents
   rovo:agent:
     - key: asked-and-answered-agent
-      name: Asked & Answered
+      name: Asked & Answered Chat
       description: Answers questions from what your team already wrote down. When
         nothing is written, finds the one colleague who knows, asks them, and
         saves the answer.
@@ -300,32 +300,49 @@ resources:
 
 permissions:
   scopes:
-    # Jira
-    - read:jira-work
-    - write:jira-work
-    - read:jira-user
-    # Confluence
-    - read:confluence-content.all
-    - read:confluence-content.summary
-    - search:confluence
-    - write:confluence-content
-    - read:confluence-space.summary
-    - write:confluence-space
-    - read:confluence-user
-    - read:page:confluence
-    - write:page:confluence
-    - read:space:confluence
-    - delete:page:confluence
+    # Reads run as the person asking (offline impersonation in background work),
+    # so search results and permission checks are that person's own view.
+    read:jira-work:
+      allowImpersonation: true
+    read:jira-user:
+      allowImpersonation: true
+    write:jira-work: {}
+    read:confluence-content.all:
+      allowImpersonation: true
+    read:confluence-content.summary:
+      allowImpersonation: true
+    search:confluence:
+      allowImpersonation: true
+    read:confluence-space.summary:
+      allowImpersonation: true
+    read:confluence-user:
+      allowImpersonation: true
+    read:page:confluence:
+      allowImpersonation: true
+    read:space:confluence:
+      allowImpersonation: true
+    write:confluence-content: {}
+    write:confluence-space: {}
+    write:page:confluence: {}
+    delete:page:confluence: {}
     # Teamwork Graph (read as the person asking)
-    - read:graph:page:confluence
-    - read:graph:issue:jira
-    - read:graph:issue-comment:jira
-    - read:graph:comment:confluence
-    - read:graph:user:atlassian
-    - read:graph:team:atlassian
-    - read:graph:space:confluence
-    - read:graph:project:jira
+    read:graph:page:confluence:
+      allowImpersonation: true
+    read:graph:issue:jira:
+      allowImpersonation: true
+    read:graph:issue-comment:jira:
+      allowImpersonation: true
+    read:graph:comment:confluence:
+      allowImpersonation: true
+    read:graph:user:atlassian:
+      allowImpersonation: true
+    read:graph:team:atlassian:
+      allowImpersonation: true
+    read:graph:space:confluence:
+      allowImpersonation: true
+    read:graph:project:jira:
+      allowImpersonation: true
     # Forge platform
-    - storage:app
-    - read:app-system-token
-    - read:app-user-token
+    storage:app: {}
+    read:app-system-token: {}
+    read:app-user-token: {}

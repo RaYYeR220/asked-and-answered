@@ -22,6 +22,7 @@ type Job =
 
 export async function pipelineConsumer(event: { body: Job }, ctx?: FnContext): Promise<void> {
   const job = event.body;
+  console.log(JSON.stringify({ event: "job", kind: job.kind ?? "run", id: "questionId" in job ? job.questionId : job.issueKey }));
   if (job.kind === "comment") {
     await onComment({ issueKey: job.issueKey, commentId: job.commentId, authorId: job.authorId, authorType: job.authorType, body: job.body });
     return;
@@ -44,7 +45,12 @@ const header = (req: WebTriggerRequest, name: string): string | undefined => {
 
 export async function a2aBridge(req: WebTriggerRequest, ctx?: FnContext): Promise<WebTriggerResponse> {
   const config = await kvs.get<{ url: string; secret: string }>(BRIDGE_KEY);
-  if (!config?.secret || !verifySignature(config.secret, header(req, "x-aa-signature"), req.body ?? "")) {
+  const signature = header(req, "x-aa-signature");
+  // DEV_HARNESS_SECRET is set only in the development environment, for driving the bridge from a test script.
+  const harness = process.env.DEV_HARNESS_SECRET;
+  const signedByRelay = Boolean(config?.secret && verifySignature(config.secret, signature, req.body ?? ""));
+  const signedByHarness = Boolean(harness && harness.length >= 32 && verifySignature(harness, signature, req.body ?? ""));
+  if (!signedByRelay && !signedByHarness) {
     return reply(401, { error: { code: "UNAUTHORIZED", message: "bad signature" } });
   }
   let input: { op?: string; cloudId?: string; message?: A2AMessage; taskId?: string };
@@ -54,6 +60,7 @@ export async function a2aBridge(req: WebTriggerRequest, ctx?: FnContext): Promis
     return reply(400, { error: { code: "BAD_REQUEST", message: "invalid JSON" } });
   }
   const siteUrl = await A.getSiteUrl().catch(() => "");
+  console.log(JSON.stringify({ event: "a2a_bridge", op: input.op ?? null, hasMessage: Boolean(input.message), taskId: input.taskId ?? null }));
 
   if (input.op === "send" && input.message) {
     const inv = parseInvocation(input.message);
@@ -78,7 +85,7 @@ export async function a2aBridge(req: WebTriggerRequest, ctx?: FnContext): Promis
       channel,
       issueKey: inv.issueKey,
       taskId,
-      contextId: input.message.contextId ?? crypto.randomUUID(),
+      contextId: input.message.contextId || crypto.randomUUID(),
       cloudId: input.cloudId ?? cloudIdOf(ctx),
     });
     await enqueueRun(question.id, input.cloudId ?? cloudIdOf(ctx), inv.userAccountId);

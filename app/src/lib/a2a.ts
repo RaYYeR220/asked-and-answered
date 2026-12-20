@@ -113,8 +113,8 @@ const STATE: Record<string, string> = {
 };
 
 export async function renderTask(question: QuestionRow, siteUrl: string) {
-  const taskId = question.task_id ?? question.id;
-  const contextId = question.context_id ?? question.id;
+  const taskId = question.task_id || question.id;
+  const contextId = question.context_id || question.id;
   const artifacts: Array<{ artifactId: string; name: string; parts: Array<{ text: string }> }> = [];
   let message = question.progress ?? "";
 

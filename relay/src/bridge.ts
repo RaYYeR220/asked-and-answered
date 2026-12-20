@@ -83,12 +83,15 @@ export async function callBridge(
     throw new BridgeCallError(response.status, code, message);
   }
 
-  if (!isRecord(body)) throw new BridgeCallError(response.status, "INVALID_AGENT_RESPONSE");
+  if (!isRecord(body)) {
+    throw new BridgeCallError(response.status, "INVALID_AGENT_RESPONSE", `body is ${text === "" ? "empty" : typeof body} (${text.length} chars)`);
+  }
   let task: A2ATask;
   try {
     task = assertTask(body.task);
-  } catch {
-    throw new BridgeCallError(response.status, "INVALID_AGENT_RESPONSE");
+  } catch (e) {
+    // Shape only, never content: which check failed and which top-level keys came back.
+    throw new BridgeCallError(response.status, "INVALID_AGENT_RESPONSE", `${(e as Error).message}; keys=${Object.keys(body).join(",")}`);
   }
   const version =
     typeof body.version === "number" || typeof body.version === "string" ? body.version : undefined;

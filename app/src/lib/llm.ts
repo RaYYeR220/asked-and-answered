@@ -38,7 +38,8 @@ function parseJson<T>(raw: string): T | undefined {
   }
 }
 
-async function complete(system: string, user: string, maxTokens: number): Promise<string> {
+/** One forced tool call: the model must answer through `schema`, so the result is structured, not prose. */
+async function structured<T>(system: string, user: string, maxTokens: number, name: string, description: string, schema: Record<string, unknown>): Promise<T | undefined> {
   const res = await chat({
     model: MODEL,
     max_completion_tokens: maxTokens,
@@ -46,11 +47,19 @@ async function complete(system: string, user: string, maxTokens: number): Promis
       { role: "system", content: system },
       { role: "user", content: user },
     ],
+    tools: [{ type: "function", function: { name, description, parameters: schema } }],
+    tool_choice: { type: "function", function: { name } },
   });
-  const c = res.choices?.[0]?.message?.content;
-  if (typeof c === "string") return c;
-  if (Array.isArray(c)) return c.map((p) => ("text" in (p as object) ? String((p as { text?: string }).text ?? "") : "")).join("");
-  return "";
+  const msg = res.choices?.[0]?.message;
+  const call = msg?.tool_calls?.[0];
+  if (call) {
+    const args = call.function.arguments as unknown;
+    if (args && typeof args === "object") return args as T;
+    if (typeof args === "string") return parseJson<T>(args);
+  }
+  const c = msg?.content;
+  const text = typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => String((p as { text?: string }).text ?? "")).join("") : "";
+  return parseJson<T>(text);
 }
 
 const JUDGE_SYSTEM = `You decide whether a question is already answered by the team's own material.
@@ -60,7 +69,7 @@ Rules:
 - "partial": sources are related and useful but do not settle the question.
 - "none": nothing relevant.
 - Never invent facts. Quote the single most decisive sentence verbatim in "quote".
-Reply with JSON only: {"verdict":"answered|partial|none","answer":"...","sources":[ids],"quote":"..."}`;
+Record your decision with the record_verdict tool. "sources" are the bracketed source numbers.`;
 
 export async function judge(question: string, candidates: Candidate[], useLlm: boolean): Promise<Verdict> {
   if (candidates.length === 0) return { verdict: "none", sourceIds: [], method: "lexical" };
@@ -73,8 +82,23 @@ export async function judge(question: string, candidates: Candidate[], useLlm: b
           return `[${i + 1}] id=${c.id} ${c.kind}${who}: ${c.title}\n${c.text.slice(0, 1500)}`;
         })
         .join("\n\n");
-      const raw = await complete(JUDGE_SYSTEM, `Question: ${question}\n\nSources:\n${listing}`, 400);
-      const parsed = parseJson<{ verdict?: string; answer?: string; sources?: Array<string | number>; quote?: string }>(raw);
+      const parsed = await structured<{ verdict?: string; answer?: string; sources?: Array<string | number>; quote?: string }>(
+        JUDGE_SYSTEM,
+        `Question: ${question}\n\nSources:\n${listing}`,
+        500,
+        "record_verdict",
+        "Record whether the sources answer the question.",
+        {
+          type: "object",
+          properties: {
+            verdict: { type: "string", enum: ["answered", "partial", "none"] },
+            answer: { type: "string", description: "1-3 sentences, only from the sources; empty unless verdict is answered." },
+            sources: { type: "array", items: { type: "integer" }, description: "Numbers of the sources used, e.g. [1, 3]." },
+            quote: { type: "string", description: "The single most decisive sentence, verbatim." },
+          },
+          required: ["verdict", "sources"],
+        },
+      );
       if (parsed?.verdict === "answered" || parsed?.verdict === "partial" || parsed?.verdict === "none") {
         const ids = (parsed.sources ?? [])
           .map((s) => {
@@ -85,7 +109,7 @@ export async function judge(question: string, candidates: Candidate[], useLlm: b
           .filter((x): x is string => Boolean(x));
         return { verdict: parsed.verdict, answer: parsed.answer?.trim(), sourceIds: ids, quote: parsed.quote?.trim(), method: "llm" };
       }
-      return { ...lexicalJudge(question, candidates), note: "model reply was not valid JSON" };
+      return { ...lexicalJudge(question, candidates), note: "model reply was not usable" };
     } catch (e) {
       return { ...lexicalJudge(question, candidates), note: `Forge LLM unavailable: ${(e as Error).message.slice(0, 120)}` };
     }
@@ -116,14 +140,27 @@ const WRITEUP_SYSTEM = `You turn a colleague's quick reply into a short knowledg
 Keep their meaning exactly; do not add facts. Fix typos, drop greetings and chit-chat.
 "title": the question rephrased as a clear, searchable question (max 90 chars).
 "answer": the answer in 1-4 sentences, in the colleague's voice.
-Reply with JSON only: {"title":"...","answer":"..."}`;
+Record the entry with the record_entry tool.`;
 
 export async function writeUp(question: string, reply: string, useLlm: boolean): Promise<WriteUp> {
   const fallback: WriteUp = { title: question.trim().slice(0, 120), answer: reply.trim(), method: "verbatim" };
   if (!useLlm) return fallback;
   try {
-    const raw = await complete(WRITEUP_SYSTEM, `Question: ${question}\n\nReply: ${reply}`, 300);
-    const parsed = parseJson<{ title?: string; answer?: string }>(raw);
+    const parsed = await structured<{ title?: string; answer?: string }>(
+      WRITEUP_SYSTEM,
+      `Question: ${question}\n\nReply: ${reply}`,
+      400,
+      "record_entry",
+      "Record the knowledge-base entry.",
+      {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "The question as a clear, searchable question, max 90 characters." },
+          answer: { type: "string", description: "The answer in 1-4 sentences, in the colleague's voice." },
+        },
+        required: ["title", "answer"],
+      },
+    );
     if (parsed?.title && parsed.answer) return { title: parsed.title.trim().slice(0, 120), answer: parsed.answer.trim(), method: "llm" };
     return fallback;
   } catch {
