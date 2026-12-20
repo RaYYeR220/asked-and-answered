@@ -386,7 +386,7 @@ export async function runQuestion(id: string, opts: RunOptions = {}): Promise<Qu
       await setState(id, "unanswered", "Nobody in the work or documents I can see has touched this topic, so I could not pick someone to ask.");
       return (await getQuestion(id)) as QuestionRow;
     }
-    return await askExpert(question, ranking.ranked[0], 1, related, siteUrl, settings, ranking.ranked.slice(1, 3));
+    return await askExpert(question, ranking.ranked, 1, related, siteUrl, settings);
   } catch (e) {
     await log(id, "failed", { message: (e as Error).message.slice(0, 500) });
     await setState(id, "failed", `Something went wrong while working on this: ${(e as Error).message.slice(0, 200)}`);
@@ -486,10 +486,25 @@ function em(t: string): AdfNode {
   return text(t, [{ type: "em" }]);
 }
 
-async function askExpert(question: QuestionRow, expert: Expert, rankPos: number, related: Candidate[], siteUrl: string, settings: Settings, backups: Expert[]): Promise<QuestionRow> {
+/** Candidates in preference order; only people who can open the question's work item are asked. */
+async function askExpert(question: QuestionRow, candidates: Expert[], rankPos: number, related: Candidate[], siteUrl: string, settings: Settings): Promise<QuestionRow> {
   const issueKey = await ensureHome(question, settings);
   if (!issueKey) {
     await setState(question.id, "unanswered", "I know who to ask but have no Jira space to ask them in. An admin can pick one in Asked & Answered settings.");
+    return (await getQuestion(question.id)) as QuestionRow;
+  }
+  const reachable: Expert[] = [];
+  const unreachable: string[] = [];
+  for (const c of candidates.slice(0, 8)) {
+    if ((await A.canSeeKeys(c.accountId, [issueKey]).catch(() => new Set<string>())).has(issueKey)) reachable.push(c);
+    else unreachable.push(c.displayName ?? c.accountId);
+    if (reachable.length >= 3) break;
+  }
+  if (unreachable.length) await log(question.id, "skipped_no_access", { issueKey, people: unreachable });
+  const expert = reachable[0];
+  const backups = reachable.slice(1, 3);
+  if (!expert) {
+    await setState(question.id, "unanswered", `The people most likely to know can't open ${issueKey}, so I didn't ask them there. Ask from Rovo chat or the Asked & Answered page and I'll open a question they can see.`);
     return (await getQuestion(question.id)) as QuestionRow;
   }
   const why = expert.reasons.slice(0, 2).join("; ");
@@ -565,7 +580,7 @@ async function askNext(question: QuestionRow, settings: Settings, suggested?: st
     const u = users.get(suggested);
     const expert: Expert = { accountId: suggested, displayName: u?.displayName, score: 0, load: 0, contributions: [], reasons: ["were suggested by the colleague I asked first"] };
     await setState(question.id, "searching", "Following the suggestion…");
-    return Boolean(await askExpert((await getQuestion(question.id))!, expert, asked.length + 1, [], siteUrl, settings, []));
+    return Boolean(await askExpert((await getQuestion(question.id))!, [expert], asked.length + 1, [], siteUrl, settings));
   }
   await setState(question.id, "searching", "Looking for the next person who might know…");
   const fresh = (await getQuestion(question.id))!;
@@ -576,7 +591,7 @@ async function askNext(question: QuestionRow, settings: Settings, suggested?: st
     await setState(question.id, "unanswered", "Nobody else in the related work looks likely to know this.");
     return false;
   }
-  await askExpert(fresh, next, asked.length + 1, [], siteUrl, settings, ranking.ranked.slice(1, 3));
+  await askExpert(fresh, ranking.ranked, asked.length + 1, [], siteUrl, settings);
   return true;
 }
 
@@ -766,7 +781,8 @@ export async function askNamedOrBest(question: QuestionRow, expertId: string | u
     return (await getQuestion(question.id)) as QuestionRow;
   }
   const related = (await visibleTo(question.asker, found, siteUrl)).slice(0, 3);
-  return askExpert(question, expert, 1, related, siteUrl, settings, ranking.ranked.filter((c) => c.accountId !== expert!.accountId).slice(0, 2));
+  // A colleague the user named is asked or nobody is; otherwise the ranked list, best first.
+  return askExpert(question, expertId ? [expert] : ranking.ranked, 1, related, siteUrl, settings);
 }
 
 /** "Ask a person" after a written answer did not help. */
