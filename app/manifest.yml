@@ -1,0 +1,318 @@
+app:
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs24.x
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
+  rovo:
+    tag: asked
+    description: Finds what your team already wrote down, or asks the one colleague who knows.
+    keywords:
+      - questions
+      - expertise
+      - knowledge
+
+environment:
+  variables:
+    - RELAY_BASE_URL
+
+modules:
+  # ---------------------------------------------------------------- agents
+  rovo:agent:
+    - key: asked-and-answered-agent
+      name: Asked & Answered
+      description: Answers questions from what your team already wrote down. When nothing is written, finds the one colleague who knows, asks them, and saves the answer.
+      icon: resource:static;icons/agent.svg
+      prompt: resource:prompts;agent-prompt.txt
+      conversationStarters:
+        - Who knows how our SSO setup works?
+        - What questions are waiting on me?
+        - Ask someone whether we can promise this to a customer
+      actions:
+        - find-answer
+        - who-knows
+        - ask-expert
+        - question-status
+        - my-pending-asks
+        - answer-question
+      skills:
+        - ask-around
+
+  rovo:agentConnector:
+    - key: asked-and-answered
+      name: Asked & Answered
+      description: Assign a question or @mention me in a comment. I answer from what's written, or ask the one colleague who knows and save their answer.
+      icon: resource:static;icons/agent.svg
+      productContexts:
+        - jira
+      protocols:
+        agent2Agent:
+          version: "1.0"
+          jsonRpcTransport:
+            endpoint: a2a-endpoint
+            streaming: true
+
+  rovo:skill:
+    - key: ask-around
+      source:
+        dir: skills/ask-around
+      dependencies:
+        tools:
+          - find-answer
+          - who-knows
+          - ask-expert
+          - question-status
+
+  rovo:mcp:
+    - key: asked-and-answered-mcp
+      name: Asked & Answered
+      tools:
+        - find-answer
+        - who-knows
+        - ask-expert
+        - question-status
+        - my-pending-asks
+        - answer-question
+
+  # ---------------------------------------------------------------- actions (agent + skill + MCP tools)
+  action:
+    - key: find-answer
+      name: Find a written answer
+      function: find-answer-fn
+      actionVerb: GET
+      description: Search answers colleagues already gave, Confluence and Jira for a question. Returns only sources the user can open. Use before asking a person.
+      inputs:
+        question:
+          title: Question
+          type: string
+          required: true
+          description: The question in plain words.
+    - key: who-knows
+      name: Find who knows
+      function: who-knows-fn
+      actionVerb: GET
+      description: Rank the colleagues most likely to know the answer, from who resolved, wrote or discussed related work, skipping people who are overloaded or inactive.
+      inputs:
+        question:
+          title: Question or topic
+          type: string
+          required: true
+          description: The question or topic.
+    - key: ask-expert
+      name: Ask the colleague who knows
+      function: ask-expert-fn
+      actionVerb: CREATE
+      description: Ask one colleague a question on a Jira work item and track it until they answer; the answer is saved to Confluence and credited. Use when nothing written answers it.
+      inputs:
+        question:
+          title: Question
+          type: string
+          required: true
+          description: The question in plain words.
+        expertAccountId:
+          title: Colleague account ID
+          type: string
+          required: false
+          description: Account ID from who-knows. Leave empty to ask the best-placed colleague.
+        workItem:
+          title: Work item key
+          type: string
+          required: false
+          description: Jira work item the question is about, for example SUP-12.
+    - key: question-status
+      name: Check my questions
+      function: question-status-fn
+      actionVerb: GET
+      description: Show where the user's recent questions stand, who was asked, and any answers.
+      inputs:
+        questionId:
+          title: Question ID
+          type: string
+          required: false
+          description: A specific question; leave empty for the latest five.
+    - key: my-pending-asks
+      name: Questions waiting on me
+      function: my-pending-asks-fn
+      actionVerb: GET
+      description: List questions colleagues asked the user that are still waiting for an answer, with why the user was asked.
+    - key: answer-question
+      name: Answer a question
+      function: answer-question-fn
+      actionVerb: UPDATE
+      description: Answer a question the user was asked. The answer goes to the asker and is saved to Confluence, credited to the user.
+      inputs:
+        questionId:
+          title: Question ID
+          type: string
+          required: true
+          description: From my-pending-asks.
+        answer:
+          title: Answer
+          type: string
+          required: true
+          description: The answer in the user's words.
+
+  # ---------------------------------------------------------------- UI
+  jira:issuePanel:
+    - key: issue-panel
+      title: Asked & Answered
+      icon: resource:static;icons/panel.svg
+      resource: panel-ui
+      render: native
+      resolver:
+        function: resolver-fn
+
+  jira:globalPage:
+    - key: home
+      title: Asked & Answered
+      icon: resource:static;icons/panel.svg
+      resource: home-ui
+      render: native
+      resolver:
+        function: resolver-fn
+
+  confluence:contentBylineItem:
+    - key: answer-byline
+      title: Asked & Answered
+      tooltip: Who answered this and when it was last confirmed
+      icon: resource:static;icons/panel.svg
+      resource: byline-ui
+      render: native
+      resolver:
+        function: resolver-fn
+
+  # ---------------------------------------------------------------- background
+  webtrigger:
+    - key: a2a-bridge
+      function: a2a-bridge-fn
+      urlFormat: v2
+      response:
+        type: dynamic
+
+  consumer:
+    - key: pipeline-consumer
+      queue: pipeline
+      function: pipeline-fn
+
+  trigger:
+    - key: comment-trigger
+      function: comment-fn
+      events:
+        - avi:jira:commented:issue
+    - key: lifecycle-trigger
+      function: lifecycle-fn
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
+
+  scheduledTrigger:
+    - key: hourly-housekeeping
+      function: hourly-fn
+      interval: hour
+
+  endpoint:
+    - key: a2a-endpoint
+      remote: relay
+      route:
+        path: /a2a/json-rpc
+      auth:
+        appSystemToken:
+          enabled: true
+        appUserToken:
+          enabled: true
+
+  sql:
+    - key: main
+      engine: mysql
+
+  llm:
+    - key: claude
+      model:
+        - claude
+
+  function:
+    - key: resolver-fn
+      handler: index.resolverHandler
+    - key: find-answer-fn
+      handler: index.findAnswer
+      timeoutSeconds: 55
+    - key: who-knows-fn
+      handler: index.whoKnows
+      timeoutSeconds: 55
+    - key: ask-expert-fn
+      handler: index.askExpert
+      timeoutSeconds: 55
+    - key: question-status-fn
+      handler: index.questionStatus
+    - key: my-pending-asks-fn
+      handler: index.myPendingAsks
+    - key: answer-question-fn
+      handler: index.answerQuestion
+      timeoutSeconds: 55
+    - key: a2a-bridge-fn
+      handler: index.a2aBridge
+    - key: pipeline-fn
+      handler: index.pipelineConsumer
+      timeoutSeconds: 300
+    - key: comment-fn
+      handler: index.onIssueCommented
+      timeoutSeconds: 120
+    - key: lifecycle-fn
+      handler: index.onLifecycle
+    - key: hourly-fn
+      handler: index.hourly
+      timeoutSeconds: 300
+
+remotes:
+  - key: relay
+    baseUrl: ${RELAY_BASE_URL}
+    operations:
+      - compute
+      - storage
+
+resources:
+  - key: panel-ui
+    path: src/frontend/panel.tsx
+  - key: home-ui
+    path: src/frontend/home.tsx
+  - key: byline-ui
+    path: src/frontend/byline.tsx
+  - key: static
+    path: static
+  - key: prompts
+    path: prompts
+
+permissions:
+  scopes:
+    # Jira
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    # Confluence
+    - read:confluence-content.all
+    - read:confluence-content.summary
+    - search:confluence
+    - write:confluence-content
+    - read:confluence-space.summary
+    - write:confluence-space
+    - read:confluence-user
+    - read:page:confluence
+    - write:page:confluence
+    - read:space:confluence
+    - delete:page:confluence
+    # Teamwork Graph (read as the person asking)
+    - read:graph:page:confluence
+    - read:graph:issue:jira
+    - read:graph:issue-comment:jira
+    - read:graph:comment:confluence
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+    - read:graph:space:confluence
+    - read:graph:project:jira
+    # Forge platform
+    - storage:app
+    - read:app-system-token
+    - read:app-user-token

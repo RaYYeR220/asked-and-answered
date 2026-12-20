@@ -1,0 +1,154 @@
+import React from "react";
+import { Box, Inline, Link, Lozenge, ProgressTracker, Stack, Text, User, xcss } from "@forge/react";
+
+export type Hydrated = {
+  id: string;
+  text: string;
+  asker: string;
+  channel: string;
+  status: string;
+  progress: string | null;
+  issueKey: string | null;
+  createdAt: string | null;
+  resolvedAt: string | null;
+  version: number;
+  events: Array<{ kind: string; at: string | null; detail?: any }>;
+  asks: Array<{ expert: string; expertName: string | null; status: string; askedAt: string | null; respondedAt: string | null; why: string[]; backups: Array<{ accountId?: string; name?: string; reasons?: string[] }> }>;
+  answer: null | { id: string; text: string; by: string | null; byName: string | null; origin: string; pageUrl: string | null; sources: Array<{ title?: string; url?: string; kind?: string }>; verifiedAt: string | null };
+};
+
+export const STATUS: Record<string, { label: string; appearance: "default" | "inprogress" | "moved" | "new" | "removed" | "success" }> = {
+  searching: { label: "Looking it up", appearance: "inprogress" },
+  answered_docs: { label: "Answered from docs", appearance: "success" },
+  answered_reuse: { label: "Answered before", appearance: "success" },
+  asking: { label: "Waiting on a colleague", appearance: "moved" },
+  answered_person: { label: "Answered & saved", appearance: "success" },
+  unanswered: { label: "No one found", appearance: "removed" },
+  cancelled: { label: "Cancelled", appearance: "default" },
+  failed: { label: "Failed", appearance: "removed" },
+};
+
+export const StatusLozenge = ({ status }: { status: string }) => {
+  const s = STATUS[status] ?? { label: status, appearance: "default" as const };
+  return <Lozenge appearance={s.appearance}>{s.label}</Lozenge>;
+};
+
+const card = xcss({
+  borderColor: "color.border",
+  borderStyle: "solid",
+  borderWidth: "border.width",
+  borderRadius: "border.radius.200",
+  padding: "space.200",
+});
+
+const quoteBox = xcss({
+  borderLeftColor: "color.border.success",
+  borderLeftStyle: "solid",
+  borderLeftWidth: "border.width.outline",
+  paddingInlineStart: "space.150",
+  paddingBlock: "space.050",
+});
+
+export function Journey({ q }: { q: Hydrated }) {
+  const searched = q.events.some((e) => e.kind === "searched");
+  const routed = q.asks.length > 0;
+  const done = ["answered_docs", "answered_reuse", "answered_person"].includes(q.status);
+  const fromWritten = q.status === "answered_docs" || q.status === "answered_reuse";
+  const items = [
+    { id: "asked", label: "Asked", percentageComplete: 100, status: "visited" as const },
+    { id: "searched", label: "Checked what's written", percentageComplete: searched ? 100 : 40, status: searched ? ("visited" as const) : ("current" as const) },
+    fromWritten
+      ? { id: "found", label: q.status === "answered_reuse" ? "Found an earlier answer" : "Found it written down", percentageComplete: 100, status: "visited" as const }
+      : {
+          id: "person",
+          label: routed ? `Asked ${q.asks[q.asks.length - 1]?.expertName ?? "a colleague"}` : "Find who knows",
+          percentageComplete: routed ? (done ? 100 : 50) : 0,
+          status: routed ? (done ? ("visited" as const) : ("current" as const)) : ("unvisited" as const),
+        },
+    { id: "saved", label: fromWritten ? "Answered" : "Answered & saved", percentageComplete: done ? 100 : 0, status: done ? ("visited" as const) : ("unvisited" as const) },
+  ];
+  return <ProgressTracker items={items} label="Question progress" />;
+}
+
+export function AnswerBlock({ q }: { q: Hydrated }) {
+  if (!q.answer) return null;
+  const a = q.answer;
+  return (
+    <Stack space="space.100">
+      <Box xcss={quoteBox}>
+        <Text>{a.text}</Text>
+      </Box>
+      <Inline space="space.100" alignBlock="center" shouldWrap>
+        {a.by ? (
+          <>
+            <Text size="small" color="color.text.subtlest">
+              Answered by
+            </Text>
+            <User accountId={a.by} />
+          </>
+        ) : (
+          <Text size="small" color="color.text.subtlest">
+            From what the team already wrote
+          </Text>
+        )}
+        {a.pageUrl ? (
+          <Link href={a.pageUrl} openNewTab>
+            Saved in Confluence
+          </Link>
+        ) : null}
+      </Inline>
+      {a.sources?.filter((s) => s.title && s.url).length ? (
+        <Inline space="space.100" shouldWrap>
+          <Text size="small" color="color.text.subtlest">
+            Sources:
+          </Text>
+          {a.sources
+            .filter((s) => s.title && s.url)
+            .slice(0, 4)
+            .map((s, i) => (
+              <Link key={i} href={s.url!} openNewTab>
+                {s.title!}
+              </Link>
+            ))}
+        </Inline>
+      ) : null}
+    </Stack>
+  );
+}
+
+export function WhyCard({ q }: { q: Hydrated }) {
+  const current = [...q.asks].reverse().find((a) => a.status === "pending") ?? q.asks[q.asks.length - 1];
+  if (!current) return null;
+  return (
+    <Box xcss={card}>
+      <Stack space="space.100">
+        <Inline space="space.100" alignBlock="center">
+          <Text weight="semibold">Asked</Text>
+          <User accountId={current.expert} />
+          <Text color="color.text.subtle">because they</Text>
+        </Inline>
+        <Stack space="space.050">
+          {current.why.slice(0, 3).map((w, i) => (
+            <Text key={i} size="small">
+              • {w}
+            </Text>
+          ))}
+        </Stack>
+        {current.backups?.length ? (
+          <Text size="small" color="color.text.subtlest">
+            Next in line: {current.backups.map((b) => b.name ?? "a colleague").join(", ")}
+          </Text>
+        ) : null}
+      </Stack>
+    </Box>
+  );
+}
+
+export const cardStyle = card;
+
+import { invoke } from "@forge/bridge";
+
+/** Call a resolver and return its body (we never request invocation metadata). */
+export async function call<T = Record<string, unknown>>(fn: string, payload?: Record<string, unknown>): Promise<T> {
+  return (await invoke<T>(fn, payload)) as T;
+}
