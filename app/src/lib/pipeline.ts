@@ -129,17 +129,20 @@ export async function createQuestion(input: AskInput): Promise<QuestionRow> {
 // ------------------------------------------------------------------ search
 
 interface Found {
+  /** Account the Jira/Confluence searches ran as. Results are trusted as visible only to this person. */
+  searchedAs: string;
   candidates: Candidate[];
   issues: A.JiraIssue[];
   pages: A.PageHit[];
   answers: AnswerRow[];
 }
 
-type Searchable = Pick<QuestionRow, "text" | "issue_key"> & { id?: string; asker?: string };
+type Searchable = Pick<QuestionRow, "text" | "issue_key"> & { id?: string; asker: string };
 
 async function searchWritten(question: Searchable, _settings?: Settings): Promise<Found> {
+  if (!question.asker) throw new Error("searchWritten needs the asking person's account (searches run as them)");
   const words = keywords(question.text, 6);
-  const found: Found = { candidates: [], issues: [], pages: [], answers: [] };
+  const found: Found = { searchedAs: question.asker, candidates: [], issues: [], pages: [], answers: [] };
 
   // 1. Answers colleagues already gave (our own store, BM25 over the question text).
   const answers = await q<AnswerRow>("SELECT * FROM answers WHERE origin = 'person' ORDER BY created_at DESC LIMIT 500");
@@ -212,12 +215,17 @@ async function searchWritten(question: Searchable, _settings?: Settings): Promis
 /** Drop everything the asker could not open themselves. Fails closed. */
 async function visibleTo(asker: string, found: Found, siteUrl: string): Promise<Candidate[]> {
   const out: Candidate[] = [];
+  // Searches run as the asker are visible by construction; anything else is checked item by item.
+  const trusted = found.searchedAs === asker;
+  const visibleKeys = trusted
+    ? new Set<string>()
+    : await A.canSeeKeys(asker, found.candidates.filter((c) => c.kind === "work-item").map((c) => c.id.slice("issue:".length)));
   for (const c of found.candidates) {
     if (c.kind === "work-item") {
-      // Found by a search run as the asker: visible by construction.
-      out.push({ ...c, url: `${siteUrl}/browse/${c.id.slice("issue:".length)}` });
+      const key = c.id.slice("issue:".length);
+      if (trusted || visibleKeys.has(key)) out.push({ ...c, url: `${siteUrl}/browse/${key}` });
     } else if (c.kind === "page") {
-      out.push(c);
+      if (trusted || (await A.canSeePage(asker, c.id.slice("page:".length)))) out.push(c);
     } else {
       // Captured answers carry the ACL of their Confluence page, else of the question's work item. Unknown → hidden.
       const a = found.answers.find((x) => `answer:${x.id}` === c.id);
