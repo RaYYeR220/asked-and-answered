@@ -175,7 +175,14 @@ export function rankExperts(evidence: Evidence[], opts: RankOptions): Ranking {
       list.push(t);
       perPerson.set(t.accountId, list);
     }
-    for (const [accountId, touches] of perPerson) {
+    for (const [accountId, all] of perPerson) {
+      // At most one touch per role per item (ten comments on one ticket are still one discussion), latest kept.
+      const byRole = new Map<Role, Touch>();
+      for (const t of all) {
+        const prev = byRole.get(t.role);
+        if (!prev || Date.parse(t.at ?? "") > Date.parse(prev.at ?? "")) byRole.set(t.role, t);
+      }
+      const touches = Array.from(byRole.values());
       touches.sort((a, b) => weights[b.role] - weights[a.role]);
       touches.forEach((t, i) => {
         const days = ageDays(t.at ?? e.updatedAt, now);

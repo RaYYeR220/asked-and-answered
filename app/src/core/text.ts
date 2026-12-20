@@ -19,9 +19,12 @@ const STOPWORDS = new Set(
 /** Very light suffix stripping so "deploys"/"deployed"/"deploying" meet. */
 export function stem(word: string): string {
   if (word.length <= 4) return word;
+  // Words that merely end in s ("process", "status", "analysis") keep it.
+  if (/(ss|us|is)$/.test(word)) return word;
   const rules: Array<[RegExp, string]> = [
     [/ies$/, "y"],
-    [/(ss)es$/, "$1"],
+    [/(ss|us)es$/, "$1"],
+    [/(x|ch|sh|z)es$/, "$1"],
     [/([^aeiou])es$/, "$1e"],
     [/ing$/, ""],
     [/edly$/, ""],

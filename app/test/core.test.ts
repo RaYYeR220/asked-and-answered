@@ -11,6 +11,11 @@ describe("text", () => {
     expect(stem("deploying")).toBe("deploy");
     expect(stem("policies")).toBe("policy");
     expect(stem("sso")).toBe("sso");
+    expect(stem("processes")).toBe(stem("process"));
+    expect(stem("statuses")).toBe(stem("status"));
+    expect(stem("indexes")).toBe(stem("index"));
+    expect(stem("fixes")).toBe(stem("fix"));
+    expect(stem("releases")).toBe(stem("release"));
   });
 
   it("tokenizes, drops stopwords and urls", () => {
@@ -87,6 +92,18 @@ describe("rankExperts", () => {
     const u1 = r.ranked.find((c) => c.accountId === "u1")!;
     const u2 = r.ranked.find((c) => c.accountId === "u2")!;
     expect(u1.score).toBeLessThan(u2.score * 1.2);
+  });
+
+  it("counts many comments by one person on one item as one discussion", () => {
+    const comments = Array.from({ length: 12 }, (_, i) => ({ accountId: "chatty", role: "commenter" as const, at: daysAgo(i + 1) }));
+    const r = rankExperts(
+      [
+        ev({ id: "A", relevance: 5, touches: [...comments, { accountId: "chatty", role: "reporter" }] }),
+        ev({ id: "B", relevance: 5, touches: [{ accountId: "fixer", role: "resolver", at: daysAgo(2) }] }),
+      ],
+      { now },
+    );
+    expect(r.ranked[0].accountId).toBe("fixer");
   });
 
   it("decays old expertise but keeps a floor", () => {
