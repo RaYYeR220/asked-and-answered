@@ -68,9 +68,8 @@ function traceFields(detail?: Record<string, unknown>): Record<string, unknown> 
   const graph = detail.graph as { used?: number; failed?: number } | undefined;
   if (graph) out.graph = { used: graph.used ?? 0, failed: graph.failed ?? 0 };
   if (typeof detail.message === "string") {
+    // Status only; the full message stays in the question's own event history (SQL), never in platform logs.
     out.status = /HTTP (\d{3})/.exec(detail.message)?.[1] ?? "error";
-    // Shape of the failure without user content: quoted strings are blanked.
-    out.error = detail.message.replace(/"[^"]*"|“[^”]*”|'[^']*'/g, '"…"').slice(0, 160);
   }
   return out;
 }
