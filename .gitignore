@@ -13,6 +13,5 @@ coverage/
 # eval raw data (re-downloadable)
 eval/data/raw/
 
-
 # Forge CLI build/tunnel output
 .forge/
