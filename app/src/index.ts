@@ -6,7 +6,7 @@ import { kvs } from "@forge/kvs";
 import { ensureBridgeConfig, parseInvocation, questionFrom, renderTask, verifySignature, BRIDGE_KEY, type A2AMessage } from "./lib/a2a";
 import * as A from "./lib/atlassian";
 import { ensureSchema, run } from "./lib/db";
-import { enqueueRun } from "./lib/queue";
+import { enqueueComment, enqueueRun } from "./lib/queue";
 import { cloudIdOf, type FnContext } from "./lib/context";
 import { type Channel, createQuestion, getQuestion, getQuestionByTask, housekeeping, onComment, runQuestion } from "./lib/pipeline";
 
@@ -16,9 +16,17 @@ export { findAnswer, whoKnows, askExpert, questionStatus, myPendingAsks, answerQ
 
 // ------------------------------------------------------------------ async pipeline
 
-export async function pipelineConsumer(event: { body: { questionId: string; cloudId?: string | null; graphAs?: string | null } }, ctx?: FnContext): Promise<void> {
-  const { questionId, cloudId, graphAs } = event.body;
-  await runQuestion(questionId, { cloudId: cloudId ?? cloudIdOf(ctx), graphAs: graphAs ?? undefined });
+type Job =
+  | { kind?: "run"; questionId: string; cloudId?: string | null; graphAs?: string | null }
+  | { kind: "comment"; issueKey: string; commentId: string; authorId?: string; authorType?: string; body: unknown };
+
+export async function pipelineConsumer(event: { body: Job }, ctx?: FnContext): Promise<void> {
+  const job = event.body;
+  if (job.kind === "comment") {
+    await onComment({ issueKey: job.issueKey, commentId: job.commentId, authorId: job.authorId, authorType: job.authorType, body: job.body });
+    return;
+  }
+  await runQuestion(job.questionId, { cloudId: job.cloudId ?? cloudIdOf(ctx), graphAs: job.graphAs ?? undefined });
 }
 
 // ------------------------------------------------------------------ A2A bridge web trigger
@@ -104,7 +112,9 @@ export async function onIssueCommented(event: CommentEvent): Promise<void> {
   const issueKey = event.issue?.key;
   const c = event.comment;
   if (!issueKey || !c?.id) return;
-  await onComment({ issueKey, commentId: c.id, authorId: c.author?.accountId, authorType: c.author?.accountType, body: c.body });
+  if (!c.author?.accountId || c.author.accountType === "app") return;
+  // Capturing an answer writes a Confluence page and may call the model: do it in the queue (300 s budget).
+  await enqueueComment({ issueKey, commentId: c.id, authorId: c.author.accountId, authorType: c.author.accountType, body: c.body });
 }
 
 export async function onLifecycle(): Promise<void> {

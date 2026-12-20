@@ -1,6 +1,6 @@
 // Minimal Atlassian Document Format builders and a plain-text extractor.
 
-export type AdfNode = { type: string; attrs?: Record<string, unknown>; text?: string; marks?: unknown[]; content?: AdfNode[] };
+export type AdfNode = { type: string; version?: number; attrs?: Record<string, unknown>; text?: string; marks?: unknown[]; content?: AdfNode[] };
 
 export const text = (t: string, marks?: unknown[]): AdfNode => ({ type: "text", text: t, ...(marks ? { marks } : {}) });
 export const strong = (t: string): AdfNode => text(t, [{ type: "strong" }]);
@@ -16,7 +16,7 @@ export const bullets = (items: AdfNode[][]): AdfNode => ({
   type: "bulletList",
   content: items.map((c) => ({ type: "listItem", content: [para(...c)] })),
 });
-export const doc = (...content: AdfNode[]): AdfNode => ({ type: "doc", attrs: { version: 1 } as never, content } as AdfNode);
+export const doc = (...content: AdfNode[]): AdfNode => ({ type: "doc", version: 1, content });
 
 /** Paragraphs from plain text (blank line = new paragraph). */
 export function paragraphs(plain: string): AdfNode[] {

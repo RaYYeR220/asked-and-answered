@@ -15,7 +15,7 @@ Use this skill when a question depends on knowledge that lives in the team rathe
    - `capturedAnswers` are answers colleagues gave before. Prefer them, and credit the person and date.
    - `sources` are Confluence pages and Jira work items the user can open. Answer only from them and cite each one.
 2. **If nothing settles it, find the person.** Call `who-knows` with the same question. Read `why` and `evidence` for the top person; skip anyone listed under `skipped`.
-3. **Ask one person, with consent.** Tell the user who you would ask and why in one line. Only after they agree, call `ask-expert` with `expertAccountId` and, if relevant, `workItem`.
+3. **Ask one person, with consent.** Tell the user who you would ask and why in one line. Only after they agree, call `ask-expert` with `expertAccountId`, the first `why` line, and, if relevant, `workItem`.
 4. **Close the loop.** Share the work item link returned by `ask-expert`. Later, `question-status` shows the answer once it arrives; it is also saved to Confluence, credited to the person who answered.
 
 ## Rules

@@ -1,5 +1,5 @@
 app:
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/1ea62b57-d4ed-4b2a-bb8d-a8d22431f6ad
   runtime:
     name: nodejs24.x
   compatibility:
@@ -9,7 +9,8 @@ app:
       required: false
   rovo:
     tag: asked
-    description: Finds what your team already wrote down, or asks the one colleague who knows.
+    description: Finds what your team already wrote down, or asks the one colleague
+      who knows.
     keywords:
       - questions
       - expertise
@@ -24,7 +25,9 @@ modules:
   rovo:agent:
     - key: asked-and-answered-agent
       name: Asked & Answered
-      description: Answers questions from what your team already wrote down. When nothing is written, finds the one colleague who knows, asks them, and saves the answer.
+      description: Answers questions from what your team already wrote down. When
+        nothing is written, finds the one colleague who knows, asks them, and
+        saves the answer.
       icon: resource:static;icons/agent.svg
       prompt: resource:prompts;agent-prompt.txt
       conversationStarters:
@@ -44,7 +47,8 @@ modules:
   rovo:agentConnector:
     - key: asked-and-answered
       name: Asked & Answered
-      description: Assign a question or @mention me in a comment. I answer from what's written, or ask the one colleague who knows and save their answer.
+      description: Assign a question or @mention me in a comment. I answer from what's
+        written, or ask the one colleague who knows and save their answer.
       icon: resource:static;icons/agent.svg
       productContexts:
         - jira
@@ -83,7 +87,9 @@ modules:
       name: Find a written answer
       function: find-answer-fn
       actionVerb: GET
-      description: Search answers colleagues already gave, Confluence and Jira for a question. Returns only sources the user can open. Use before asking a person.
+      description: Search answers colleagues already gave, Confluence and Jira for a
+        question. Returns only sources the user can open. Use before asking a
+        person.
       inputs:
         question:
           title: Question
@@ -94,7 +100,9 @@ modules:
       name: Find who knows
       function: who-knows-fn
       actionVerb: GET
-      description: Rank the colleagues most likely to know the answer, from who resolved, wrote or discussed related work, skipping people who are overloaded or inactive.
+      description: Rank the colleagues most likely to know the answer, from who
+        resolved, wrote or discussed related work, skipping people who are
+        overloaded or inactive.
       inputs:
         question:
           title: Question or topic
@@ -105,7 +113,9 @@ modules:
       name: Ask the colleague who knows
       function: ask-expert-fn
       actionVerb: CREATE
-      description: Ask one colleague a question on a Jira work item and track it until they answer; the answer is saved to Confluence and credited. Use when nothing written answers it.
+      description: Ask one colleague a question on a Jira work item and track it until
+        they answer; the answer is saved to Confluence and credited. Use when
+        nothing written answers it.
       inputs:
         question:
           title: Question
@@ -116,7 +126,13 @@ modules:
           title: Colleague account ID
           type: string
           required: false
-          description: Account ID from who-knows. Leave empty to ask the best-placed colleague.
+          description: Account ID from who-knows. Leave empty to ask the best-placed
+            colleague.
+        why:
+          title: Why this colleague
+          type: string
+          required: false
+          description: One line from who-knows explaining why, for example "resolved SUP-12 Okta SSO roles".
         workItem:
           title: Work item key
           type: string
@@ -126,7 +142,8 @@ modules:
       name: Check my questions
       function: question-status-fn
       actionVerb: GET
-      description: Show where the user's recent questions stand, who was asked, and any answers.
+      description: Show where the user's recent questions stand, who was asked, and
+        any answers.
       inputs:
         questionId:
           title: Question ID
@@ -137,12 +154,14 @@ modules:
       name: Questions waiting on me
       function: my-pending-asks-fn
       actionVerb: GET
-      description: List questions colleagues asked the user that are still waiting for an answer, with why the user was asked.
+      description: List questions colleagues asked the user that are still waiting for
+        an answer, with why the user was asked.
     - key: answer-question
       name: Answer a question
       function: answer-question-fn
       actionVerb: UPDATE
-      description: Answer a question the user was asked. The answer goes to the asker and is saved to Confluence, credited to the user.
+      description: Answer a question the user was asked. The answer goes to the asker
+        and is saved to Confluence, credited to the user.
       inputs:
         questionId:
           title: Question ID
@@ -238,20 +257,16 @@ modules:
       handler: index.resolverHandler
     - key: find-answer-fn
       handler: index.findAnswer
-      timeoutSeconds: 55
     - key: who-knows-fn
       handler: index.whoKnows
-      timeoutSeconds: 55
     - key: ask-expert-fn
       handler: index.askExpert
-      timeoutSeconds: 55
     - key: question-status-fn
       handler: index.questionStatus
     - key: my-pending-asks-fn
       handler: index.myPendingAsks
     - key: answer-question-fn
       handler: index.answerQuestion
-      timeoutSeconds: 55
     - key: a2a-bridge-fn
       handler: index.a2aBridge
     - key: pipeline-fn
@@ -259,7 +274,6 @@ modules:
       timeoutSeconds: 300
     - key: comment-fn
       handler: index.onIssueCommented
-      timeoutSeconds: 120
     - key: lifecycle-fn
       handler: index.onLifecycle
     - key: hourly-fn

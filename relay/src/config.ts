@@ -64,7 +64,7 @@ function intFromEnv(env: NodeJS.ProcessEnv, name: string, fallback: number, min:
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): RelayConfig {
-  const suffixes = (env.BRIDGE_ALLOWED_HOST_SUFFIXES ?? ".atlassian-dev.net,.atlassian.net,.atlassian.com")
+  const suffixes = (env.BRIDGE_ALLOWED_HOST_SUFFIXES ?? ".atlassian-dev.net,.atlassian.net,.atlassian.com,.atlassian.app")
     .split(",")
     .map((entry) => entry.trim().toLowerCase())
     .filter(Boolean);

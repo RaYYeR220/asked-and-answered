@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import ForgeReconciler, {
   Box,
   Button,
@@ -27,8 +27,7 @@ import ForgeReconciler, {
   User,
   xcss,
 } from "@forge/react";
-import { realtime } from "@forge/bridge";
-import { call, cardStyle, StatusLozenge } from "./shared";
+import { call, cardStyle, StatusLozenge, subscribeChanges } from "./shared";
 
 type Overview = {
   site: string;
@@ -58,13 +57,14 @@ type SettingsData = {
   projects: Array<{ key: string; name: string }>;
   spaces: Array<{ id: string; key: string; name: string }>;
   demo: null | { projectKey: string; issueKeys: string[]; pageIds: string[]; people: Array<{ name: string; topic: string }>; script: string[] };
+  isAdmin?: boolean;
 };
 
 const kpi = xcss({
   borderColor: "color.border",
   borderStyle: "solid",
   borderWidth: "border.width",
-  borderRadius: "border.radius.200",
+  borderRadius: "radius.large",
   padding: "space.200",
   minWidth: "180px",
 });
@@ -122,12 +122,9 @@ function Home() {
   useEffect(() => {
     void load();
     void loadSettings();
-    let sub: { unsubscribe: () => Promise<void> } | undefined;
-    realtime
-      .subscribeGlobal("asked-and-answered", () => void load())
-      .then((s) => (sub = s))
-      .catch(() => undefined);
-    return () => void sub?.unsubscribe();
+    let stop: (() => void) | undefined;
+    void subscribeChanges(() => void load()).then((f) => (stop = f));
+    return () => stop?.();
   }, [load, loadSettings]);
 
   const act = async (fn: string, payload: Record<string, unknown> = {}, ok?: string) => {
@@ -159,7 +156,6 @@ function Home() {
   return (
     <Stack space="space.300">
       <Stack space="space.100">
-        <Heading size="xlarge">Asked &amp; Answered</Heading>
         <Text color="color.text.subtle">
           Questions get answered from what your team already wrote. When nothing is written, the one colleague who knows is asked, once, and their answer is saved for everyone.
         </Text>
@@ -331,12 +327,22 @@ function Home() {
 }
 
 function SettingsTab({ s, busy, act }: { s: SettingsData; busy: boolean; act: (fn: string, p?: Record<string, unknown>, ok?: string) => Promise<unknown> }) {
+  // Inputs are uncontrolled (default values + a remount key): UI Kit can echo onChange for controlled props,
+  // and an echo that flips a toggle would re-render forever.
   const [form, setForm] = useState(s.settings);
-  useEffect(() => setForm(s.settings), [s.settings]);
-  const projectOptions = s.projects.map((p) => ({ label: `${p.name} (${p.key})`, value: p.key }));
-  const spaceOptions = s.spaces.map((p) => ({ label: `${p.name} (${p.key})`, value: p.id }));
+  const formKey = JSON.stringify(s.settings);
+  useEffect(() => setForm(s.settings), [formKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const update = (patch: Partial<SettingsData["settings"]>) => setForm((cur) => ({ ...cur, ...patch }));
+  const projectOptions = useMemo(() => s.projects.map((p) => ({ label: `${p.name} (${p.key})`, value: p.key })), [s.projects]);
+  const spaceOptions = useMemo(() => s.spaces.map((p) => ({ label: `${p.name} (${p.key})`, value: p.id })), [s.spaces]);
+  const numberFrom = (e: unknown) => Number((e as { target?: { value?: unknown } })?.target?.value);
   return (
-    <Stack space="space.300">
+    <Stack space="space.300" key={formKey}>
+      {!s.isAdmin ? (
+        <SectionMessage appearance="information">
+          <Text>Only site admins can change these settings or load sample data.</Text>
+        </SectionMessage>
+      ) : null}
       <Stack space="space.150">
         <Heading size="small">Where things live</Heading>
         <Stack space="space.050">
@@ -344,8 +350,8 @@ function SettingsTab({ s, busy, act }: { s: SettingsData; busy: boolean; act: (f
           <Select
             inputId="project"
             options={projectOptions}
-            value={projectOptions.find((o) => o.value === form.questionsProjectKey)}
-            onChange={(o: { value: string } | null) => setForm({ ...form, questionsProjectKey: o?.value })}
+            defaultValue={projectOptions.find((o) => o.value === s.settings.questionsProjectKey)}
+            onChange={(o: { value: string } | null) => update({ questionsProjectKey: o?.value })}
           />
         </Stack>
         <Stack space="space.050">
@@ -353,8 +359,8 @@ function SettingsTab({ s, busy, act }: { s: SettingsData; busy: boolean; act: (f
           <Select
             inputId="space"
             options={spaceOptions}
-            value={spaceOptions.find((o) => o.value === form.answersSpaceId)}
-            onChange={(o: { value: string; label: string } | null) => setForm({ ...form, answersSpaceId: o?.value, answersSpaceKey: s.spaces.find((x) => x.id === o?.value)?.key })}
+            defaultValue={spaceOptions.find((o) => o.value === s.settings.answersSpaceId)}
+            onChange={(o: { value: string; label: string } | null) => update({ answersSpaceId: o?.value, answersSpaceKey: s.spaces.find((x) => x.id === o?.value)?.key })}
           />
         </Stack>
       </Stack>
@@ -364,23 +370,23 @@ function SettingsTab({ s, busy, act }: { s: SettingsData; busy: boolean; act: (f
         <Inline space="space.300" shouldWrap>
           <Stack space="space.050">
             <Label labelFor="cap">Max open questions per person per week</Label>
-            <Textfield id="cap" type="number" value={String(form.loadCap)} onChange={(e) => setForm({ ...form, loadCap: Number(e.target.value) })} />
+            <Textfield id="cap" type="number" defaultValue={String(s.settings.loadCap)} onChange={(e) => update({ loadCap: numberFrom(e) })} />
           </Stack>
           <Stack space="space.050">
             <Label labelFor="timeout">Ask the next person after (hours)</Label>
-            <Textfield id="timeout" type="number" value={String(form.askTimeoutHours)} onChange={(e) => setForm({ ...form, askTimeoutHours: Number(e.target.value) })} />
+            <Textfield id="timeout" type="number" defaultValue={String(s.settings.askTimeoutHours)} onChange={(e) => update({ askTimeoutHours: numberFrom(e) })} />
           </Stack>
           <Stack space="space.050">
             <Label labelFor="verify">Ask to re-confirm answers after (days)</Label>
-            <Textfield id="verify" type="number" value={String(form.verifyAfterDays)} onChange={(e) => setForm({ ...form, verifyAfterDays: Number(e.target.value) })} />
+            <Textfield id="verify" type="number" defaultValue={String(s.settings.verifyAfterDays)} onChange={(e) => update({ verifyAfterDays: numberFrom(e) })} />
           </Stack>
         </Inline>
         <Inline space="space.100" alignBlock="center">
-          <Toggle id="llm" isChecked={form.useLlm} onChange={() => setForm({ ...form, useLlm: !form.useLlm })} />
+          <Toggle id="llm" defaultChecked={s.settings.useLlm} onChange={() => setForm((cur) => ({ ...cur, useLlm: !cur.useLlm }))} />
           <Label labelFor="llm">Use Forge LLM (Claude, hosted by Atlassian) to check documents and write up answers</Label>
         </Inline>
         <Inline>
-          <Button appearance="primary" isDisabled={busy} onClick={() => act("saveSettings", form as unknown as Record<string, unknown>, "Settings saved.")}>
+          <Button appearance="primary" isDisabled={busy || !s.isAdmin} onClick={() => act("saveSettings", form as unknown as Record<string, unknown>, "Settings saved.")}>
             Save settings
           </Button>
         </Inline>
@@ -405,7 +411,7 @@ function SettingsTab({ s, busy, act }: { s: SettingsData; busy: boolean; act: (f
               </Text>
             ))}
             <Inline>
-              <Button appearance="danger" isDisabled={busy} onClick={() => act("removeDemo", {}, "Sample data removed.")}>
+              <Button appearance="danger" isDisabled={busy || !s.isAdmin} onClick={() => act("removeDemo", {}, "Sample data removed.")}>
                 Remove sample data
               </Button>
             </Inline>
@@ -416,7 +422,7 @@ function SettingsTab({ s, busy, act }: { s: SettingsData; busy: boolean; act: (f
               Creates nine resolved work items assigned to three real people on this site, two Confluence pages, and a short script to try. Everything is labelled and removed with one click.
             </Text>
             <Inline>
-              <Button isDisabled={busy} onClick={() => act("loadDemo", { projectKey: form.questionsProjectKey }, "Sample data loaded. Try the questions below.")}>
+              <Button isDisabled={busy || !s.isAdmin} onClick={() => act("loadDemo", { projectKey: form.questionsProjectKey }, "Sample data loaded. Try the questions below.")}>
                 Load sample data
               </Button>
             </Inline>

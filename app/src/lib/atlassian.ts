@@ -327,14 +327,29 @@ export async function canSeeKeys(accountId: string, keys: string[]): Promise<Set
   return new Set(Array.from(ids.entries()).filter(([, id]) => allowed.has(id)).map(([k]) => k));
 }
 
-/** Jira site administrators (global ADMINISTER). Fails closed. */
-export async function isSiteAdmin(accountId: string): Promise<boolean> {
+/** Jira site administrators (global ADMINISTER). Fails closed. Uses the caller's own permissions when there is a user context. */
+export async function isSiteAdmin(accountId: string, asCaller = true): Promise<boolean> {
+  if (asCaller) {
+    try {
+      const res = await api.asUser().requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
+      if (res.ok) {
+        const data = (await res.json()) as { permissions?: { ADMINISTER?: { havePermission?: boolean } } };
+        return data.permissions?.ADMINISTER?.havePermission === true;
+      }
+      console.warn(`isSiteAdmin: mypermissions HTTP ${res.status}`);
+    } catch (e) {
+      console.warn(`isSiteAdmin: mypermissions failed: ${(e as Error).message}`);
+    }
+  }
   const res = await api.asApp().requestJira(route`/rest/api/3/permissions/check`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ accountId, globalPermissions: ["ADMINISTER"] }),
   });
-  if (!res.ok) return false;
+  if (!res.ok) {
+    console.warn(`isSiteAdmin: permissions/check HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return false;
+  }
   const data = (await res.json()) as { globalPermissions?: string[] };
   return (data.globalPermissions ?? []).includes("ADMINISTER");
 }

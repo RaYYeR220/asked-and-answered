@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import ForgeReconciler, { Box, Button, ButtonGroup, Heading, Inline, SectionMessage, Spinner, Stack, Text, TextArea, useProductContext } from "@forge/react";
-import { realtime } from "@forge/bridge";
-import { AnswerBlock, call, cardStyle, type Hydrated, Journey, StatusLozenge, WhyCard } from "./shared";
+import { AnswerBlock, call, cardStyle, type Hydrated, Journey, StatusLozenge, subscribeChanges, WhyCard } from "./shared";
 
 type PanelData = { me?: string; issueKey: string; questions: Hydrated[] };
 
@@ -24,20 +23,18 @@ function Panel() {
   }, [load]);
 
   useEffect(() => {
-    let sub: { unsubscribe: () => Promise<void> } | undefined;
-    realtime
-      .subscribeGlobal("asked-and-answered", () => void load())
-      .then((s) => (sub = s))
-      .catch(() => undefined);
-    // Fallback polling while something is in flight.
-    const timer = setInterval(() => {
-      if (data?.questions.some((q) => q.status === "searching")) void load();
-    }, 4000);
-    return () => {
-      clearInterval(timer);
-      void sub?.unsubscribe();
-    };
-  }, [load, data]);
+    let stop: (() => void) | undefined;
+    void subscribeChanges(() => void load()).then((f) => (stop = f));
+    return () => stop?.();
+  }, [load]);
+
+  // While a question is being looked up, refresh every few seconds in case realtime is unavailable.
+  const inFlight = Boolean(data?.questions.some((q) => q.status === "searching"));
+  useEffect(() => {
+    if (!inFlight) return;
+    const timer = setInterval(() => void load(), 4000);
+    return () => clearInterval(timer);
+  }, [inFlight, load]);
 
   const act = async (fn: string, payload: Record<string, unknown>) => {
     setBusy(true);

@@ -100,7 +100,7 @@ export async function askExpert(payload: Payload, ctx: FnContext) {
     if (expertId && !(await A.canSeeKeys(expertId, [issueKey])).has(issueKey)) return { error: `That colleague can't open ${issueKey}. Ask without a work item and I'll open a question for them.` };
   }
   const q0 = await createQuestion({ text: question, asker: me, channel: channelOf(payload), issueKey, cloudId: (payload.context?.cloudId ?? cloudIdOf(ctx)) });
-  const result = await askNamedOrBest(q0, expertId, (payload.context?.cloudId ?? cloudIdOf(ctx)));
+  const result = await askNamedOrBest(q0, expertId, payload.context?.cloudId ?? cloudIdOf(ctx), str(payload.why) || undefined);
   const asks = await q<AskRow>("SELECT * FROM asks WHERE question_id = ? ORDER BY asked_at DESC LIMIT 1", result.id);
   const site = await A.getSiteUrl().catch(() => "");
   return {

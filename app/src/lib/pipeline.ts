@@ -174,7 +174,8 @@ async function searchWritten(question: Searchable, _settings?: Settings): Promis
   const exclude = question.issue_key ? ` AND key != "${A.quoteTerm(question.issue_key)}"` : "";
   try {
     found.issues = await A.searchIssues(
-      `(${jqlTerms})${exclude} AND labels not in ("asked-and-answered") ORDER BY updated DESC`,
+      // "labels not in" alone would drop every unlabelled work item; keep those, skip only our own question items.
+      `(${jqlTerms})${exclude} AND (labels is EMPTY OR labels not in ("asked-and-answered")) ORDER BY updated DESC`,
       ["summary", "description", "assignee", "reporter", "creator", "status", "resolution", "resolutiondate", "created", "updated", "project", "comment"],
       40,
     );
@@ -231,7 +232,10 @@ async function visibleTo(asker: string, found: Found, siteUrl: string): Promise<
 
 // ------------------------------------------------------------------ routing
 
-async function buildEvidence(question: Searchable, found: Found, cloudId: string | undefined, asUserId: string | undefined): Promise<{ evidence: Evidence[]; graph: { used: number; failed: number; notes: string[] } }> {
+/** Graph reads per ranking. Background runs can afford more than interactive calls (25 s limit). */
+const GRAPH_BUDGET = { background: 18, interactive: 6 };
+
+async function buildEvidence(question: Searchable, found: Found, cloudId: string | undefined, asUserId: string | undefined, budget = GRAPH_BUDGET.background): Promise<{ evidence: Evidence[]; graph: { used: number; failed: number; notes: string[] } }> {
   const evidence: Evidence[] = [];
   const graph = { used: 0, failed: 0, notes: [] as string[] };
   const rel = new Bm25Index();
@@ -245,7 +249,7 @@ async function buildEvidence(question: Searchable, found: Found, cloudId: string
     if (score <= 0) continue;
     let touches: Evidence["touches"] = [];
     let source: Evidence["source"] = "confluence";
-    if (cloudId) {
+    if (cloudId && graph.used + graph.failed < budget) {
       const r = await G.pagePeople(G.pageAri(cloudId, p.id), asUserId);
       if (r.ok) {
         touches = r.data.map((t) => ({ ...t, at: t.at ?? p.lastModified }));
@@ -273,7 +277,7 @@ async function buildEvidence(question: Searchable, found: Found, cloudId: string
     if (f.reporter?.accountId) touches.push({ accountId: f.reporter.accountId, displayName: f.reporter.displayName, role: "reporter", at: f.created });
     let source: Evidence["source"] = "jira";
     let commenters: Evidence["touches"] = [];
-    if (cloudId && graph.used + graph.failed < 18) {
+    if (cloudId && graph.used + graph.failed < budget) {
       const r = await G.workItemCommenters(G.issueAri(cloudId, i.id), asUserId);
       if (r.ok) {
         commenters = r.data;
@@ -310,8 +314,8 @@ async function buildEvidence(question: Searchable, found: Found, cloudId: string
   return { evidence, graph };
 }
 
-async function rank(question: Searchable & { asker: string }, found: Found, settings: Settings, cloudId: string | undefined, asUserId: string | undefined, alreadyAsked: string[]) {
-  const { evidence, graph } = await buildEvidence(question, found, cloudId, asUserId);
+async function rank(question: Searchable & { asker: string }, found: Found, settings: Settings, cloudId: string | undefined, asUserId: string | undefined, alreadyAsked: string[], budget = GRAPH_BUDGET.background) {
+  const { evidence, graph } = await buildEvidence(question, found, cloudId, asUserId, budget);
   const people = Array.from(new Set(evidence.flatMap((e) => e.touches.map((t) => t.accountId))));
   const users = await A.getUsers(people).catch(() => new Map<string, A.JiraUser>());
   const inactive = people.filter((p) => {
@@ -756,16 +760,24 @@ export async function lookup(text: string, asker: string): Promise<LookupResult>
 export async function rankFor(text: string, asker: string, cloudId?: string) {
   const settings = await getSettings();
   const found = await searchWritten({ text, issue_key: null });
-  const { ranking, graph } = await rank({ text, issue_key: null, asker }, found, settings, cloudId, asker, []);
+  const { ranking, graph } = await rank({ text, issue_key: null, asker }, found, settings, cloudId, asker, [], GRAPH_BUDGET.interactive);
   return { ranking, graph };
 }
 
 /** Skip the document check (the person already saw it) and ask a named or the best-placed colleague. */
-export async function askNamedOrBest(question: QuestionRow, expertId: string | undefined, cloudId?: string): Promise<QuestionRow> {
+export async function askNamedOrBest(question: QuestionRow, expertId: string | undefined, cloudId?: string, why?: string): Promise<QuestionRow> {
   const settings = await getSettings();
   const siteUrl = await A.getSiteUrl().catch(() => "");
   const found = await searchWritten(question);
-  const { ranking, graph } = await rank(question, found, settings, cloudId, question.asker, []);
+  if (expertId) {
+    // The person was already chosen (usually from who-knows): no second ranking pass inside the 25 s window.
+    const u = (await A.getUsers([expertId])).get(expertId);
+    const chosen: Expert = { accountId: expertId, displayName: u?.displayName, score: 0, load: 0, contributions: [], reasons: [why?.trim() || "were named as the person most likely to know"] };
+    await log(question.id, "ranked", { named: { accountId: expertId, name: u?.displayName, why: why ?? null } });
+    const related = (await visibleTo(question.asker, found, siteUrl)).slice(0, 3);
+    return askExpert(question, [chosen], 1, related, siteUrl, settings);
+  }
+  const { ranking, graph } = await rank(question, found, settings, cloudId, question.asker, [], GRAPH_BUDGET.interactive);
   await log(question.id, "ranked", {
     graph,
     top: ranking.ranked.slice(0, 5).map((c) => ({ accountId: c.accountId, name: c.displayName, score: round(c.score), reasons: c.reasons.slice(0, 3), load: c.load })),

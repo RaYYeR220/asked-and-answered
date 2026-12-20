@@ -357,7 +357,11 @@ resolver.define("loadDemo", async ({ payload, context }) => {
 
   // Real people from this site, other than the person loading the sample.
   const res = await api.asApp().requestJira(route`/rest/api/3/user/assignable/search?project=${projectKey}&maxResults=50`);
-  const users = ((await res.json()) as A.JiraUser[]).filter((u) => u.accountType === "atlassian" && u.active !== false && u.accountId !== viewer);
+  // People only: skip service and integration accounts that some sites expose as regular users.
+  const looksLikeService = (name = "") => /\bbot\b|-bot\b|bot$|^oneatlassian|automation|integration|^config|^provision|^system|service account/i.test(name);
+  const users = ((await res.json()) as A.JiraUser[]).filter(
+    (u) => u.accountType === "atlassian" && u.active !== false && u.accountId !== viewer && !looksLikeService(u.displayName) && /\s/.test(u.displayName ?? ""),
+  );
   if (users.length < 3) return { error: `Need at least three other people who can be assigned in ${projectKey}.` };
   const people = TOPICS.map((t, i) => ({ accountId: users[i].accountId, name: users[i].displayName ?? "colleague", topic: t.topic }));
 

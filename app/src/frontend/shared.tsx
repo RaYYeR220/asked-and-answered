@@ -38,7 +38,7 @@ const card = xcss({
   borderColor: "color.border",
   borderStyle: "solid",
   borderWidth: "border.width",
-  borderRadius: "border.radius.200",
+  borderRadius: "radius.large",
   padding: "space.200",
 });
 
@@ -151,4 +151,33 @@ export const cardStyle = card;
 /** Call a resolver and return its body (we never request invocation metadata). */
 export async function call<T = Record<string, unknown>>(fn: string, payload?: Record<string, unknown>): Promise<T> {
   return (await invoke<T>(fn, payload)) as T;
+}
+
+/**
+ * Re-run `onEvent` when the backend publishes a change, at most once per `minGapMs`.
+ * Errors from the channel are ignored (the views also refresh on their own actions).
+ */
+export async function subscribeChanges(onEvent: () => void, minGapMs = 2500): Promise<() => void> {
+  const { realtime } = await import("@forge/bridge");
+  let last = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const fire = () => {
+    last = Date.now();
+    timer = undefined;
+    onEvent();
+  };
+  try {
+    const sub = await realtime.subscribeGlobal("asked-and-answered", (_payload, error) => {
+      if (error) return;
+      const wait = last + minGapMs - Date.now();
+      if (wait <= 0) fire();
+      else if (!timer) timer = setTimeout(fire, wait);
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      void sub.unsubscribe();
+    };
+  } catch {
+    return () => undefined;
+  }
 }

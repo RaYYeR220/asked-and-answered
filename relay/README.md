@@ -67,7 +67,7 @@ secrets, message parts and task text are never logged.
 | `POLL_INTERVAL_MS` | no | Stream polling interval, default `1500`. |
 | `STREAM_BUDGET_MS` | no | How long a stream stays open, default `270000` (the function limit is 300 s). |
 | `FORWARD_TIMEOUT_MS` | no | Timeout per web trigger call, default `30000`. |
-| `BRIDGE_ALLOWED_HOST_SUFFIXES` | no | Allowed web trigger hosts, default `.atlassian-dev.net,.atlassian.net,.atlassian.com`. |
+| `BRIDGE_ALLOWED_HOST_SUFFIXES` | no | Allowed web trigger hosts, default `.atlassian-dev.net,.atlassian.net,.atlassian.com,.atlassian.app` (web trigger URLs v2 live on `*.webtrigger.atlassian.app`). |
 
 The Forge manifest side needs the endpoint to forward the system token and the scopes for the
 storage read:

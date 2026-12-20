@@ -96,3 +96,10 @@ describe("ADF helpers", () => {
     expect(mentionedIds(adf)).toEqual(["u1", "u2"]);
   });
 });
+
+describe("ADF document", async () => {
+  const { doc, para, text } = await import("../src/lib/adf");
+  it("puts version at the top level", () => {
+    expect(doc(para(text("hi")))).toEqual({ type: "doc", version: 1, content: [{ type: "paragraph", content: [{ type: "text", text: "hi" }] }] });
+  });
+});
