@@ -67,7 +67,11 @@ function traceFields(detail?: Record<string, unknown>): Record<string, unknown> 
   for (const k of TRACE_KEYS) if (k in detail) out[k] = detail[k];
   const graph = detail.graph as { used?: number; failed?: number } | undefined;
   if (graph) out.graph = { used: graph.used ?? 0, failed: graph.failed ?? 0 };
-  if (typeof detail.message === "string") out.status = /HTTP (\d{3})/.exec(detail.message)?.[1] ?? "error";
+  if (typeof detail.message === "string") {
+    out.status = /HTTP (\d{3})/.exec(detail.message)?.[1] ?? "error";
+    // Shape of the failure without user content: quoted strings are blanked.
+    out.error = detail.message.replace(/"[^"]*"|“[^”]*”|'[^']*'/g, '"…"').slice(0, 160);
+  }
   return out;
 }
 
@@ -177,26 +181,33 @@ async function searchWritten(question: Searchable, _settings?: Settings): Promis
   }
   if (words.length === 0) return found;
 
-  // 2. Confluence pages (CQL full-text, relevance-ordered).
-  const cqlTerms = words.map((w) => `text ~ "${A.quoteTerm(w)}"`).join(" OR ");
+  // 2. Confluence: a precise query (every keyword) first, then Confluence's own relevance ranking for recall.
+  //    Searches run as the person asking, so results are exactly what they could open themselves.
+  const phrase = A.quoteTerm(words.join(" "));
   try {
-    // Searches run as the person asking, so results are exactly what they could open themselves.
-    found.pages = await A.searchPages(`(${cqlTerms}) AND type in (page, blogpost)`, 12, question.asker);
+    const [precise, ranked] = await Promise.all([
+      A.searchPages(`text ~ "${phrase}" AND type in (page, blogpost)`, 8, question.asker).catch(() => []),
+      A.searchPages(`siteSearch ~ "${phrase}" AND type in (page, blogpost)`, 12, question.asker),
+    ]);
+    const seen = new Set<string>();
+    found.pages = [...precise, ...ranked].filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true))).slice(0, 14);
   } catch (e) {
     if (question.id) await log(question.id, "source_error", { source: "confluence", message: (e as Error).message.slice(0, 200) });
   }
 
-  // 3. Jira work items (JQL text search), most recently updated first; reranked locally.
-  const jqlTerms = words.map((w) => `text ~ "${A.quoteTerm(w)}"`).join(" OR ");
+  // 3. Jira work items: every keyword first, then any keyword; reranked locally with BM25.
+  const anyTerm = words.map((w) => `text ~ "${A.quoteTerm(w)}"`).join(" OR ");
   const exclude = question.issue_key ? ` AND key != "${A.quoteTerm(question.issue_key)}"` : "";
+  // "labels not in" alone would drop every unlabelled work item; keep those, skip only our own question items.
+  const notOurs = ` AND (labels is EMPTY OR labels not in ("asked-and-answered"))`;
+  const fields = ["summary", "description", "assignee", "reporter", "creator", "status", "resolution", "resolutiondate", "created", "updated", "project", "comment"];
   try {
-    found.issues = await A.searchIssues(
-      // "labels not in" alone would drop every unlabelled work item; keep those, skip only our own question items.
-      `(${jqlTerms})${exclude} AND (labels is EMPTY OR labels not in ("asked-and-answered")) ORDER BY updated DESC`,
-      ["summary", "description", "assignee", "reporter", "creator", "status", "resolution", "resolutiondate", "created", "updated", "project", "comment"],
-      40,
-      question.asker,
-    );
+    const [precise, broad] = await Promise.all([
+      A.searchIssues(`text ~ "${phrase}"${exclude}${notOurs} ORDER BY updated DESC`, fields, 20, question.asker).catch(() => []),
+      A.searchIssues(`(${anyTerm})${exclude}${notOurs} ORDER BY updated DESC`, fields, 40, question.asker),
+    ]);
+    const seen = new Set<string>();
+    found.issues = [...precise, ...broad].filter((i) => (seen.has(i.key) ? false : (seen.add(i.key), true))).slice(0, 50);
   } catch (e) {
     if (question.id) await log(question.id, "source_error", { source: "jira", message: (e as Error).message.slice(0, 200) });
   }
@@ -219,6 +230,14 @@ async function searchWritten(question: Searchable, _settings?: Settings): Promis
     const c = pool.find((p) => p.id === h.id)!.c;
     found.candidates.push({ ...c, bm25: h.score });
   }
+  // Search excerpts are a line or two; the reader needs the page itself. Fetch the top pages' text (as the asker).
+  const topPages = found.candidates.filter((c) => c.kind === "page").slice(0, 4);
+  await Promise.all(
+    topPages.map(async (c) => {
+      const body = await A.getPageText(c.id.slice("page:".length), 4000, question.asker).catch(() => "");
+      if (body) c.text = body;
+    }),
+  );
   return found;
 }
 
@@ -271,7 +290,7 @@ async function buildEvidence(question: Searchable, found: Found, cloudId: string
     let touches: Evidence["touches"] = [];
     let source: Evidence["source"] = "confluence";
     if (cloudId && graph.used + graph.failed < budget) {
-      const r = await G.pagePeople(G.pageAri(cloudId, p.id), asUserId);
+      const r = await G.pagePeople(G.pageAri(cloudId, p.id), asUserId).catch((e: Error) => ({ ok: false, data: [], note: e.message.slice(0, 80) }));
       if (r.ok) {
         touches = r.data.map((t) => ({ ...t, at: t.at ?? p.lastModified }));
         source = "teamwork-graph";
@@ -299,7 +318,7 @@ async function buildEvidence(question: Searchable, found: Found, cloudId: string
     let source: Evidence["source"] = "jira";
     let commenters: Evidence["touches"] = [];
     if (cloudId && graph.used + graph.failed < budget) {
-      const r = await G.workItemCommenters(G.issueAri(cloudId, i.id), asUserId);
+      const r = await G.workItemCommenters(G.issueAri(cloudId, i.id), asUserId).catch((e: Error) => ({ ok: false, data: [], note: e.message.slice(0, 80) }));
       if (r.ok) {
         commenters = r.data;
         source = "teamwork-graph";
@@ -392,7 +411,9 @@ export async function runQuestion(id: string, opts: RunOptions = {}): Promise<Qu
 
     let partialIds: string[] = [];
     if (visible.length) {
-      await progress(id, `Reading the ${Math.min(visible.length, 8)} most relevant sources…`, "judging");
+      await progress(id, `Reading the ${Math.min(visible.length, 8)} most relevant sources…`, "judging", {
+        source: visible.slice(0, 8).map((c) => `${c.id}:${c.text.length}`).join(","),
+      });
       const verdict = await judge(question.text, visible, settings.useLlm);
       if (verdict.verdict === "partial") partialIds = verdict.sourceIds;
       await log(id, "judged", { verdict: verdict.verdict, method: verdict.method, sources: verdict.sourceIds, note: verdict.note });
@@ -418,6 +439,8 @@ export async function runQuestion(id: string, opts: RunOptions = {}): Promise<Qu
     }
     return await askExpert(question, ranking.ranked, 1, related, siteUrl, settings);
   } catch (e) {
+    const where = ((e as Error).stack ?? "").split("\n").slice(1, 4).map((l) => l.trim().replace(/^at /, "")).join(" < ");
+    console.warn(JSON.stringify({ event: "question_failed", questionId: id, where: where.slice(0, 300) }));
     await log(id, "failed", { message: (e as Error).message.slice(0, 500) });
     await setState(id, "failed", `Something went wrong while working on this: ${(e as Error).message.slice(0, 200)}`);
     return (await getQuestion(id)) as QuestionRow;

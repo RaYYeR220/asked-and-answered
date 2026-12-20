@@ -32,13 +32,13 @@ async function call<T>(query: string, variables: Record<string, unknown>, operat
   }
 }
 
-type Conn<N> = { edges?: Array<{ node?: N }> };
+type Conn<N> = { edges?: Array<{ node?: N | null } | null> | null };
 type UserNode = { __typename?: string; id?: string; accountId?: string; name?: string; displayName?: string };
 
 function users(conn: Conn<UserNode> | undefined): Array<{ accountId: string; displayName?: string }> {
   const out: Array<{ accountId: string; displayName?: string }> = [];
   for (const e of conn?.edges ?? []) {
-    const n = e.node;
+    const n = e?.node;
     const id = n?.accountId ?? accountIdFromAri(n?.id);
     if (id) out.push({ accountId: id, displayName: n?.name ?? n?.displayName });
   }
@@ -76,6 +76,7 @@ export async function workItemCommenters(issueAri: string, asUserId?: string): P
   const r = await call<{ comments?: Conn<CommentNode> }>(query, { id: issueAri }, "askedanswered_itemComments", asUserId);
   const touches: Touch[] = [];
   for (const e of r.data?.comments?.edges ?? []) {
+    if (!e?.node) continue;
     const a = e.node?.author ?? e.node?.creator;
     const id = a?.accountId ?? accountIdFromAri(a?.id);
     if (id) touches.push({ accountId: id, displayName: a?.name ?? a?.displayName, role: "commenter", at: e.node?.createdAt ?? e.node?.created });
@@ -92,7 +93,7 @@ export async function teamsOf(accountId: string, asUserId?: string): Promise<Twg
   }`;
   const r = await call<{ teams?: Conn<TeamNode> }>(query, { userId: userAri(accountId) }, "askedanswered_userTeams", asUserId);
   const out = (r.data?.teams?.edges ?? [])
-    .map((e) => ({ id: e.node?.id ?? "", name: e.node?.displayName ?? e.node?.name ?? "" }))
+    .map((e) => ({ id: e?.node?.id ?? "", name: e?.node?.displayName ?? e?.node?.name ?? "" }))
     .filter((t) => t.id && t.name);
   return { ok: r.ok, data: out, note: r.note };
 }

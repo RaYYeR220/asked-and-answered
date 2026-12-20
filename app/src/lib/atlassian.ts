@@ -228,8 +228,8 @@ export async function searchPages(cql: string, limit = 10, as?: As): Promise<Pag
     }));
 }
 
-export async function getPageText(id: string, maxChars = 6000): Promise<string> {
-  const res = await api.asApp().requestConfluence(route`/wiki/api/v2/pages/${id}?body-format=storage`);
+export async function getPageText(id: string, maxChars = 6000, as?: As): Promise<string> {
+  const res = await reader(as).requestConfluence(route`/wiki/api/v2/pages/${id}?body-format=storage`);
   if (!res.ok) return "";
   const data = (await res.json()) as { body?: { storage?: { value?: string } } };
   return stripHtml(data.body?.storage?.value ?? "").slice(0, maxChars);
@@ -361,21 +361,29 @@ export async function isSiteAdmin(accountId: string, asCaller = true): Promise<b
 }
 
 /**
- * Can this colleague open this work item? Jira's "users with browse permission" search, as the app:
- * works for people who have never used the app (no impersonation consent needed). Fails closed.
+ * Can this colleague open this work item? First asks Jira as that person (offline impersonation);
+ * if impersonation is unavailable for them, falls back to "can be assigned to it", which implies browse
+ * permission (a stricter test, so it can only err on the side of not asking). Fails closed.
  */
 export async function canOpenIssue(accountId: string, issueKey: string): Promise<boolean> {
   try {
-    const params = new URLSearchParams({ issueKey, accountId, maxResults: "1" });
-    const res = await api.asApp().requestJira(route`/rest/api/3/user/viewissue/search?${params}`);
+    const res = await api.asUser(accountId).requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary`);
+    if (res.ok) return true;
+    if (res.status === 403 || res.status === 404) return false;
+  } catch {
+    // impersonation not available for this person; try the app-side check below
+  }
+  try {
+    const params = new URLSearchParams({ issueKey, accountId, maxResults: "5" });
+    const res = await api.asApp().requestJira(route`/rest/api/3/user/assignable/search?${params}`);
     if (!res.ok) {
-      console.warn(JSON.stringify({ event: "access_check_failed", kind: "viewissue", status: res.status }));
+      console.warn(JSON.stringify({ event: "access_check_failed", kind: "assignable", status: res.status }));
       return false;
     }
     const users = (await res.json()) as JiraUser[];
     return users.some((u) => u.accountId === accountId);
   } catch (e) {
-    console.warn(JSON.stringify({ event: "access_check_failed", kind: "viewissue", message: (e as Error).message.slice(0, 160) }));
+    console.warn(JSON.stringify({ event: "access_check_failed", kind: "assignable", message: (e as Error).message.slice(0, 120) }));
     return false;
   }
 }
