@@ -12,6 +12,7 @@ import ForgeReconciler, {
   Label,
   Link,
   Lozenge,
+  Pressable,
   SectionMessage,
   Select,
   Spinner,
@@ -27,7 +28,7 @@ import ForgeReconciler, {
   User,
   xcss,
 } from "@forge/react";
-import { call, cardStyle, StatusLozenge, subscribeChanges, useDraft } from "./shared";
+import { call, cardStyle, QuestionCard, StatusLozenge, subscribeChanges, useDraft } from "./shared";
 
 type Overview = {
   site: string;
@@ -108,6 +109,7 @@ function Home() {
   const [data, setData] = useState<Overview | null>(null);
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const draft = useDraft(8);
+  const [focus, setFocus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "error" | "success"; text: string } | null>(null);
 
@@ -171,7 +173,13 @@ function Home() {
           <Text weight="semibold">Ask a question</Text>
           <TextArea key={`draft-${draft.key}`} defaultValue="" onChange={draft.onChange} placeholder="e.g. Can we promise Okta SSO with role mapping to an enterprise customer by March?" />
           <Inline space="space.100" alignBlock="center">
-            <Button appearance="primary" isDisabled={busy || !draft.ok} onClick={() => act("ask", { text: draft.get() }, "Asked. Follow it in the Questions tab.").then(draft.reset)}>
+            <Button appearance="primary" isDisabled={busy || !draft.ok} onClick={() =>
+                act("ask", { text: draft.get() }).then((r) => {
+                  draft.reset();
+                  const id = (r as { id?: string } | undefined)?.id;
+                  if (id) setFocus(id);
+                })
+              }>
               Ask
             </Button>
             <Text size="small" color="color.text.subtlest">
@@ -180,6 +188,8 @@ function Home() {
           </Inline>
         </Stack>
       </Box>
+
+      {focus ? <QuestionCard id={focus} site={data.site} onClose={() => setFocus(null)} /> : null}
 
       <Tabs id="aa-tabs">
         <TabList>
@@ -276,7 +286,14 @@ function Home() {
               rows={data.recent.map((r) => ({
                 key: r.id,
                 cells: [
-                  { key: "q", content: <Text>{r.text.length > 110 ? `${r.text.slice(0, 110)}…` : r.text}</Text> },
+                  {
+                    key: "q",
+                    content: (
+                      <Pressable onClick={() => setFocus(r.id)}>
+                        <Text>{r.text.length > 110 ? `${r.text.slice(0, 110)}…` : r.text}</Text>
+                      </Pressable>
+                    ),
+                  },
                   { key: "s", content: <StatusLozenge status={r.status} /> },
                   { key: "c", content: <Text>{CHANNEL[r.channel] ?? r.channel}</Text> },
                   { key: "w", content: r.link ? <Link href={r.link} openNewTab>{r.issueKey ?? ""}</Link> : <Text>—</Text> },

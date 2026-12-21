@@ -1,5 +1,5 @@
 import React from "react";
-import { Box, Inline, Link, Lozenge, ProgressTracker, Stack, Text, User, xcss } from "@forge/react";
+import { Box, Inline, Link, Lozenge, Pressable, ProgressTracker, Stack, Text, User, xcss } from "@forge/react";
 import { invoke } from "@forge/bridge";
 
 export type Hydrated = {
@@ -206,4 +206,53 @@ export function useDraft(min = 1) {
       setKey((k) => k + 1);
     },
   };
+}
+
+/** One question, live: journey, why this person, and the answer when it arrives. */
+export function QuestionCard({ id, site, onClose }: { id: string; site?: string; onClose?: () => void }) {
+  const [q, setQ] = React.useState<Hydrated | null>(null);
+  const load = React.useCallback(async () => setQ(await call<Hydrated | null>("question", { id })), [id]);
+  React.useEffect(() => {
+    void load();
+    let stop: (() => void) | undefined;
+    void subscribeChanges(() => void load()).then((f) => (stop = f));
+    return () => stop?.();
+  }, [load]);
+  const searching = q?.status === "searching";
+  React.useEffect(() => {
+    if (!searching) return;
+    const t = setInterval(() => void load(), 3000);
+    return () => clearInterval(t);
+  }, [searching, load]);
+  if (!q) return null;
+  return (
+    <Box xcss={card}>
+      <Stack space="space.150">
+        <Inline spread="space-between" alignBlock="start">
+          <Text weight="semibold">{q.text}</Text>
+          <Inline space="space.100" alignBlock="center">
+            <StatusLozenge status={q.status} />
+          </Inline>
+        </Inline>
+        <Journey q={q} />
+        {q.progress ? <Text color="color.text.subtle">{q.progress}</Text> : null}
+        {q.status === "asking" ? <WhyCard q={q} /> : null}
+        <AnswerBlock q={q} />
+        <Inline space="space.150" alignBlock="center">
+          {q.issueKey && site ? (
+            <Link href={`${site}/browse/${q.issueKey}`} openNewTab>
+              {`Open ${q.issueKey}`}
+            </Link>
+          ) : null}
+          {onClose ? (
+            <Pressable onClick={onClose}>
+              <Text size="small" color="color.text.subtlest">
+                Close
+              </Text>
+            </Pressable>
+          ) : null}
+        </Inline>
+      </Stack>
+    </Box>
+  );
 }
