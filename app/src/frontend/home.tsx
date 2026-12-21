@@ -221,8 +221,8 @@ function Home() {
                   {data.experts.length ? (
                     <HorizontalBarChart
                       data={data.experts.map((e) => ({ name: e.name ?? "colleague", asks: e.total }))}
-                      xAccessor="asks"
-                      yAccessor="name"
+                      xAccessor="name"
+                      yAccessor="asks"
                       title="Who gets asked (30 days)"
                       subtitle="The people your team relies on. Capped per week so no one becomes the help desk."
                     />
