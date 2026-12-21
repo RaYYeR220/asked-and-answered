@@ -16,6 +16,8 @@ Every public statement about Asked & Answered, tagged by how it is backed:
 | A reply in the work item is written up and saved to Confluence, credited to the person who answered | VERIFIED-LIVE | Sample step 3; `onComment` → `captureAnswer` |
 | A repeat question is answered instantly from the saved answer, with attribution | VERIFIED-LIVE | Sample question 4; `answered_reuse` path |
 | The Jira remote agent (assign or @mention) works end to end through the A2A relay, with streamed progress | VERIFIED-LIVE | Agent session on a work item; relay logs show `SendStreamingMessage` → `TASK_STATE_COMPLETED` |
+| Rovo chat: the agent answers from what's written, names who knows with evidence, and asks only after the user agrees | VERIFIED-LIVE | **Asked & Answered Chat** in Rovo (e.g. "Who knows how our webhook retries work after a 429?" → names the webhooks owner, "Shall I ask him?") |
+| MCP: a coding assistant (Claude Code) calls `find-answer` and gets the answer with its Confluence source | VERIFIED-LIVE | `rovo:mcp` via `https://mcp.atlassian.com/forge/<appId>` after the admin enables tools |
 | Searches run as the person asking; results they could not open are never shown | REPRODUCIBLE (code) | `searchWritten` (identity required), `visibleTo`, `reader(as)` with `allowImpersonation` scopes |
 | Colleagues are only asked on work items they can open | REPRODUCIBLE (code) | `canOpenIssue` |
 | Experts at their weekly cap are skipped while anyone else qualifies | REPRODUCIBLE | `rankExperts` load test in `app/test/core.test.ts` |
