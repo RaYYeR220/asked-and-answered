@@ -8,6 +8,9 @@ import { type Candidate, judge, writeUp } from "./llm";
 import { getSettings, type Settings } from "./settings";
 import * as G from "./twg";
 
+/** The app's own display name in Jira and Confluence (its account is never an expert). */
+const APP_NAME = "Asked & Answered";
+
 // ------------------------------------------------------------------ basics
 
 export const uuid = (): string =>
@@ -358,8 +361,12 @@ async function rank(question: Searchable & { asker: string }, found: Found, sett
   const people = Array.from(new Set(evidence.flatMap((e) => e.touches.map((t) => t.accountId))));
   const users = await A.getUsers(people).catch(() => new Map<string, A.JiraUser>());
   // Only skip people we positively know are deactivated or not human (apps, customers). Unknown is not inactive.
+  // This app's own account authors the sample pages and every captured answer page, so it always shows up as an
+  // "author": it is never a person to ask, whatever the user lookup returned.
+  const touchName = new Map(evidence.flatMap((e) => e.touches.map((t) => [t.accountId, t.displayName] as const)));
   const inactive = people.filter((p) => {
     const u = users.get(p);
+    if ((u?.displayName ?? touchName.get(p)) === APP_NAME) return true;
     return Boolean(u && (u.active === false || (u.accountType && u.accountType !== "atlassian")));
   });
   const weekAgo = now() - 7 * 86_400_000;
@@ -523,7 +530,7 @@ async function ensureHome(question: QuestionRow, settings: Settings): Promise<st
     summary: question.text.replace(/\s+/g, " ").slice(0, 200),
     description: doc(
       para(strong("Question: "), text(question.text)),
-      para(text("Asked through "), strong(question.channel === "mcp" ? "an AI coding assistant (MCP)" : "Rovo"), text(" by "), mention(question.asker), text(".")),
+      para(text("Asked through "), strong(CHANNEL_LABEL[question.channel as Channel] ?? "Asked & Answered"), text(" by "), mention(question.asker), text(".")),
       para(em("Asked & Answered keeps this work item as the question's home: the expert's reply here is captured to Confluence.")),
     ),
     reporter: question.asker,
@@ -533,6 +540,17 @@ async function ensureHome(question: QuestionRow, settings: Settings): Promise<st
   await log(question.id, "home_created", { issueKey: created.key });
   return created.key;
 }
+
+/** Where a question came from, as said on its home work item. */
+const CHANNEL_LABEL: Record<Channel, string> = {
+  mcp: "a coding assistant (MCP)",
+  chat: "Rovo chat",
+  panel: "Asked & Answered in Jira",
+  mention: "an @mention in Jira",
+  assignment: "the Jira agent",
+  workflow: "a Jira workflow",
+  automation: "Jira automation",
+};
 
 function em(t: string): AdfNode {
   return text(t, [{ type: "em" }]);

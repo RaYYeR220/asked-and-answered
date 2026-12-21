@@ -151,6 +151,15 @@ export async function getUsers(accountIds: string[]): Promise<Map<string, JiraUs
     const data = (await res.json()) as { values?: JiraUser[] };
     for (const u of data.values ?? []) out.set(u.accountId, u);
   }
+  // The bulk endpoint can leave some accounts out (or omit their type), and an app account that is ranked as an
+  // expert would be asked like a person: look the stragglers up one by one (bounded).
+  const missing = ids.filter((id) => !out.get(id)?.accountType).slice(0, 20);
+  for (const id of missing) {
+    const res = await api.asApp().requestJira(route`/rest/api/3/user?accountId=${id}`);
+    if (!res.ok) continue;
+    const u = (await res.json()) as JiraUser;
+    if (u?.accountId) out.set(u.accountId, u);
+  }
   return out;
 }
 

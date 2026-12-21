@@ -280,7 +280,10 @@ resolver.define("saveSettings", async ({ payload, context }) => {
 
 resolver.define("answerForPage", async ({ payload, context }) => {
   const pageId = String(payload.pageId ?? (context as Ctx).extension?.content?.id ?? "");
-  const a = (await q<AnswerRow>("SELECT * FROM answers WHERE page_id = ? ORDER BY created_at DESC LIMIT 1", pageId))[0];
+  // A reuse adds its own row pointing at the same page: the byline describes the captured answer (who answered, how
+  // often it was reused), so prefer the person's row.
+  const rows = await q<AnswerRow>("SELECT * FROM answers WHERE page_id = ? ORDER BY created_at DESC LIMIT 20", pageId);
+  const a = rows.find((r) => r.origin === "person") ?? rows[0];
   if (!a) return null;
   const now = new Date();
   return {
