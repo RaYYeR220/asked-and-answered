@@ -13,6 +13,12 @@ Asked & Answered is a Forge app for Jira and Confluence that closes that loop:
 
 People spend about **5.3 hours a week waiting for information from colleagues**, and **42% of what a person knows in their role is known only to them** (Panopto / YouGov survey of 1,001 US knowledge workers, 2018). Search tools can only find the other 58%. Asked & Answered goes and gets the 42%, once.
 
+| Nothing written settles it: one person is asked, with the reason | The answer becomes a Confluence page with a live byline |
+|---|---|
+| ![Question routed to the colleague who resolved the related work](docs/img/routed.jpg) | ![Captured answer in Confluence, credited and reused](docs/img/confluence-answer.jpg) |
+| **The next person asks in their own words and gets it in seconds** | **Assign the agent on any work item; it runs in the agent session** |
+| ![Earlier answer reused with credit](docs/img/reuse.jpg) | ![Assignable agent asking the right person on a Jira work item](docs/img/jira-agent.jpg) |
+
 ## Measured on real work
 
 On public Apache Jira history, the shipped ranker <!-- eval:tagline -->named the person who actually knew in its top 3 for **23.3%** of 356 real questions: **1.4×** the “look at similar tickets” approach (16.9%) and **2.2×** “ask whoever is most active” (10.4%).<!-- /eval:tagline -->
